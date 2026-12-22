@@ -43,14 +43,20 @@ export interface TurnTrace {
   model: string;
 }
 
+export type ProactiveTriggerSource = 'idle' | 'curiosity' | 'unfinished';
+
 export interface ReplyResult {
   reply: string;
   trace: TurnTrace;
+  silent?: boolean;
 }
 
 export interface IdleTriggerOptions {
   idleMinutes?: number;
   hint?: string;
+  source?: ProactiveTriggerSource;
+  reason?: string;
+  allowSilence?: boolean;
 }
 
 export interface CompanionSession {

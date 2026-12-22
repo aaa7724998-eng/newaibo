@@ -1,7 +1,7 @@
 import { callChatCompletion, resolveChatConfig, type LlmCaller } from './llm.js';
 import { DEFAULT_NOTEBOOK, refineNotebook, sanitizeNotebook } from './notebook.js';
 import { DEFAULT_PERSONA } from './persona.js';
-import { buildIdlePrompt, buildPrompt } from './prompt.js';
+import { buildIdlePrompt, buildPrompt, isSilentReply } from './prompt.js';
 import type {
   ChatTurn,
   CompanionEngineFactory,
@@ -76,14 +76,12 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
     return job;
   }
 
-  async function executeTurn(
+  function commitTurn(
     built: ReturnType<typeof buildPrompt>,
     notebookBefore: string,
-  ): Promise<ReplyResult> {
-    const started = Date.now();
-    const replyText = await caller(llmConfig, built.messages);
-    const latencyMs = Date.now() - started;
-
+    replyText: string,
+    latencyMs: number,
+  ): ReplyResult {
     history.push({
       role: 'assistant',
       content: replyText,
@@ -119,6 +117,15 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
     return { reply: replyText, trace };
   }
 
+  async function executeTurn(
+    built: ReturnType<typeof buildPrompt>,
+    notebookBefore: string,
+  ): Promise<ReplyResult> {
+    const started = Date.now();
+    const replyText = await caller(llmConfig, built.messages);
+    return commitTurn(built, notebookBefore, replyText, Date.now() - started);
+  }
+
   return {
     async reply(userMessage: string): Promise<ReplyResult> {
       const cleanedUser = userMessage.trim();
@@ -137,12 +144,31 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
     },
 
     async initiateFromIdle(opts: IdleTriggerOptions = {}): Promise<ReplyResult> {
-      turnIndex += 1;
-      turnsSinceRefine += 1;
-
       const notebookBefore = lastSeenNotebook;
       const built = buildIdlePrompt(persona, notebook, history, opts);
-      return executeTurn(built, notebookBefore);
+      const started = Date.now();
+      const replyText = await caller(llmConfig, built.messages);
+      const latencyMs = Date.now() - started;
+
+      if (opts.allowSilence && isSilentReply(replyText)) {
+        const trace: TurnTrace = {
+          turnIndex,
+          systemPrompt: built.systemPrompt,
+          systemPromptChars: built.systemPromptChars,
+          messages: built.messages,
+          notebookBefore,
+          notebookAfter: notebook,
+          notebookDiff: { before: notebookBefore, after: notebook, updated: false },
+          reply: replyText,
+          latencyMs,
+          model: llmConfig.model,
+        };
+        return { reply: '', silent: true, trace };
+      }
+
+      turnIndex += 1;
+      turnsSinceRefine += 1;
+      return commitTurn(built, notebookBefore, replyText, latencyMs);
     },
 
     getNotebook(): string {

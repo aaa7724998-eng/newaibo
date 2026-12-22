@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 export const CORE_MAX_FILES = 6;
 export const CORE_MAX_LINES_PER_FILE = 250;
 export const CORE_MAX_TOTAL_LINES = 1000;
+export const PROACTIVE_MAX_FILES = 4;
+export const PROACTIVE_MAX_LINES_PER_FILE = 250;
+export const PROACTIVE_MAX_TOTAL_LINES = 450;
 export const NOTEBOOK_MAX_CHARS = 450;
 export const SYSTEM_PROMPT_MAX_CHARS = 1200;
 export const REQUIRED_SCENARIO_COUNT = 6;
@@ -34,17 +37,13 @@ function countLines(text) {
   return text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').length;
 }
 
-/**
- * Checks src/core/ file count, per-file line budget, and total line budget.
- * @param {string} coreDir
- */
-export function checkCoreBudget(coreDir) {
+function checkDirBudget(dir, label, maxFiles, maxLinesPerFile, maxTotalLines) {
   const errors = [];
-  if (!fs.existsSync(coreDir)) {
+  if (!fs.existsSync(dir)) {
     return { ok: true, fileCount: 0, totalLines: 0, files: [], errors };
   }
 
-  const entries = fs.readdirSync(coreDir, { withFileTypes: true });
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
   const tsFiles = entries
     .filter((e) => e.isFile() && e.name.endsWith('.ts') && !e.name.endsWith('.test.ts'))
     .map((e) => e.name)
@@ -54,25 +53,53 @@ export function checkCoreBudget(coreDir) {
   let totalLines = 0;
 
   for (const name of tsFiles) {
-    const fullPath = path.join(coreDir, name);
+    const fullPath = path.join(dir, name);
     const lines = countLines(fs.readFileSync(fullPath, 'utf8'));
     totalLines += lines;
     files.push({ name, lines });
-    if (lines > CORE_MAX_LINES_PER_FILE) {
-      errors.push(`src/core/${name} has ${lines} lines (limit: ${CORE_MAX_LINES_PER_FILE}).`);
+    if (lines > maxLinesPerFile) {
+      errors.push(`${label}/${name} has ${lines} lines (limit: ${maxLinesPerFile}).`);
     }
   }
 
-  if (tsFiles.length > CORE_MAX_FILES) {
+  if (tsFiles.length > maxFiles) {
     errors.push(
-      `src/core/ has ${tsFiles.length} .ts files (limit: ${CORE_MAX_FILES}): ${tsFiles.join(', ')}.`,
+      `${label}/ has ${tsFiles.length} .ts files (limit: ${maxFiles}): ${tsFiles.join(', ')}.`,
     );
   }
-  if (totalLines > CORE_MAX_TOTAL_LINES) {
-    errors.push(`src/core/ total is ${totalLines} lines (limit: ${CORE_MAX_TOTAL_LINES}).`);
+  if (totalLines > maxTotalLines) {
+    errors.push(`${label}/ total is ${totalLines} lines (limit: ${maxTotalLines}).`);
   }
 
   return { ok: errors.length === 0, fileCount: tsFiles.length, totalLines, files, errors };
+}
+
+/**
+ * Checks src/core/ file count, per-file line budget, and total line budget.
+ * @param {string} coreDir
+ */
+export function checkCoreBudget(coreDir) {
+  return checkDirBudget(
+    coreDir,
+    'src/core',
+    CORE_MAX_FILES,
+    CORE_MAX_LINES_PER_FILE,
+    CORE_MAX_TOTAL_LINES,
+  );
+}
+
+/**
+ * Checks src/proactive/ file count, per-file line budget, and total line budget.
+ * @param {string} proactiveDir
+ */
+export function checkProactiveBudget(proactiveDir) {
+  return checkDirBudget(
+    proactiveDir,
+    'src/proactive',
+    PROACTIVE_MAX_FILES,
+    PROACTIVE_MAX_LINES_PER_FILE,
+    PROACTIVE_MAX_TOTAL_LINES,
+  );
 }
 
 /**
@@ -182,6 +209,8 @@ export function runGuard(repoRoot) {
   const errors = [];
   const core = checkCoreBudget(path.join(repoRoot, 'src', 'core'));
   errors.push(...core.errors);
+  const proactive = checkProactiveBudget(path.join(repoRoot, 'src', 'proactive'));
+  errors.push(...proactive.errors);
 
   for (const filename of ['persona.ts', 'prompt.ts']) {
     const target = path.join(repoRoot, 'src', 'core', filename);
@@ -210,7 +239,7 @@ export function runGuard(repoRoot) {
     errors.push(...res.errors);
   }
 
-  return { ok: errors.length === 0, core, scenarios, errors };
+  return { ok: errors.length === 0, core, proactive, scenarios, errors };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -225,6 +254,6 @@ if (isMain) {
     process.exit(1);
   }
   console.log(
-    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; secrets: clean.`,
+    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; secrets: clean.`,
   );
 }

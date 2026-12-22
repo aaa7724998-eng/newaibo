@@ -1,0 +1,84 @@
+import type { ChatTurn, ProactiveTriggerSource, TurnTrace } from '../core/types.js';
+
+export interface QuietHoursConfig { startHour: number; endHour: number; timeZone?: string; }
+
+export interface ProactiveConfig {
+  enabled: boolean;
+  tickIntervalMs: number;
+  idleThresholdMs: number;
+  cooldownMs: number;
+  jitterMs: number;
+  maxUnansweredStreak: number;
+  quietHours: QuietHoursConfig;
+  backoffBaseMs: number;
+  backoffMaxMs: number;
+  unfinishedWindowMs: number;
+}
+
+export interface CuriosityThought { id: string; text: string; createdAt: number; expiresAt?: number; }
+
+/** Decoupled adapter compatible with future v0.2b src/curiosity/. */
+export interface CuriositySource {
+  peekFresh(now: number): CuriosityThought | null;
+  markConsumed?(id: string, now: number): void;
+}
+
+export interface IncidentRecord {
+  timestamp: string;
+  source: 'proactive-scheduler';
+  message: string;
+  consecutiveFailures: number;
+  nextBackoffMs: number;
+}
+
+/** Decoupled adapter compatible with future v0.2a src/debug/. */
+export interface IncidentRecorder {
+  record(entry: IncidentRecord): void;
+  list?(): IncidentRecord[];
+}
+
+export interface ProactiveMetadata {
+  eventId: number;
+  source: ProactiveTriggerSource;
+  reason: string;
+  idleMinutes: number;
+  curiosityId?: string;
+  createdAt: string;
+}
+
+export type GateSkipReason =
+  | 'disabled' | 'no-active-sse' | 'user-in-flight' | 'quiet-hours'
+  | 'unanswered-streak' | 'cooldown' | 'no-trigger';
+
+export type GateDecision =
+  | { allowed: false; skipReason: GateSkipReason; detail: string }
+  | { allowed: true; source: ProactiveTriggerSource; reason: string; hint?: string; idleMinutes: number; curiosityId?: string };
+
+export interface GateInput {
+  now: number; config: ProactiveConfig; activeSseClients: number; userInFlight: boolean;
+  unansweredStreak: number; nextAllowedAt: number; lastActivityAt: number;
+  history: ChatTurn[]; curiosityThought: CuriosityThought | null;
+}
+
+export interface ProactiveStateSnapshot {
+  enabled: boolean; running: boolean; activeSseClients: number;
+  unansweredStreak: number; maxUnansweredStreak: number;
+  nextAllowedAt: number; nextTickAt: number | null; lastActivityAt: number;
+  lastSkipReason: GateSkipReason | null;
+  lastTrigger: { source: ProactiveTriggerSource; reason: string; at: string; silent: boolean } | null;
+  consecutiveFailures: number; currentBackoffMs: number; incidents: IncidentRecord[];
+}
+
+export interface ProactiveSseEvent {
+  eventId: number;
+  turn: ChatTurn & { proactive: ProactiveMetadata };
+  trace: TurnTrace;
+  notebook: string;
+}
+
+export type TickOutcome =
+  | { status: 'skipped'; reason: GateSkipReason; detail: string }
+  | { status: 'silent'; source: ProactiveTriggerSource; reason: string }
+  | { status: 'discarded'; reason: 'race-activity' | 'no-active-sse' | 'no-initiator' }
+  | { status: 'sent'; event: ProactiveSseEvent }
+  | { status: 'error'; message: string; backoffMs: number };

@@ -15,6 +15,7 @@
     "eval:selfplay": "tsx eval/self-play.ts",
     "chat": "tsx src/cli/chat.ts",
     "web": "tsx src/web/server.ts",
+    "proactive:rehearse": "tsx src/proactive/rehearsal.ts",
     "build:pages": "node scripts/build-pages.mjs",
     "verify": "npm run typecheck && npm run guard && npm test"
   },

@@ -10,10 +10,12 @@ import {
 } from '../src/core/notebook.js';
 import { DEFAULT_PERSONA } from '../src/core/persona.js';
 import {
+  SILENCE_TOKEN,
   SLIDING_WINDOW_MESSAGES,
   SYSTEM_PROMPT_MAX_CHARS,
   buildIdlePrompt,
   buildPrompt,
+  isSilentReply,
 } from '../src/core/prompt.js';
 import type { ChatTurn, LlmMessage } from '../src/core/types.js';
 
@@ -175,5 +177,53 @@ describe('companion engine invariants', () => {
     expect(secondHistory).toHaveLength(2);
     expect(secondHistory[0]).toEqual({ role: 'assistant', content: '欸，剛泡好玄米茶想到你。' });
     expect(secondHistory[1]).toEqual({ role: 'user', content: '真的假的，我剛也在找茶喝' });
+  });
+
+  it('honors Silence-by-Default without mutating history or turnIndex', async () => {
+    expect(isSilentReply(SILENCE_TOKEN)).toBe(true);
+    expect(isSilentReply(' [silent] ')).toBe(true);
+    expect(isSilentReply('   ')).toBe(true);
+    expect(isSilentReply('嘿，剛想到你')).toBe(false);
+
+    const cur = buildIdlePrompt(DEFAULT_PERSONA, DEFAULT_NOTEBOOK, [], {
+      source: 'curiosity',
+      idleMinutes: 30,
+      hint: '雨天會讓人更想喝熱茶嗎',
+      allowSilence: true,
+    });
+    expect(cur.messages[cur.messages.length - 1].content).toContain('雨天會讓人更想喝熱茶嗎');
+    expect(cur.messages[cur.messages.length - 1].content).toContain(SILENCE_TOKEN);
+
+    const unf = buildIdlePrompt(DEFAULT_PERSONA, DEFAULT_NOTEBOOK, [], {
+      source: 'unfinished',
+      idleMinutes: 20,
+      hint: '晚餐想吃的店還沒決定',
+      allowSilence: true,
+    });
+    expect(unf.messages[unf.messages.length - 1].content).toContain('晚餐想吃的店還沒決定');
+
+    const calls: LlmMessage[][] = [];
+    const session = createCompanionEngineWithOptions({
+      initialNotebook: DEFAULT_NOTEBOOK,
+      llmConfig: { apiKey: 'test-key', model: 'mock-model' },
+      refineInterval: 3,
+      caller: async (_cfg, messages) => {
+        calls.push(messages);
+        return calls.length === 1 ? SILENCE_TOKEN : '嗯，我懂';
+      },
+    });
+
+    const silentRes = await session.initiateFromIdle!({
+      source: 'idle',
+      idleMinutes: 60,
+      allowSilence: true,
+    });
+    expect(silentRes.silent).toBe(true);
+    expect(silentRes.reply).toBe('');
+    expect(silentRes.trace.turnIndex).toBe(0);
+
+    const nextRes = await session.reply('還在嗎');
+    expect(nextRes.trace.turnIndex).toBe(1);
+    expect(calls[1].slice(1)).toEqual([{ role: 'user', content: '還在嗎' }]);
   });
 });

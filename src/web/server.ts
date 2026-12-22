@@ -5,15 +5,21 @@ import { fileURLToPath } from 'node:url';
 import { createCompanionEngine } from '../core/chat.js';
 import { loadLocalEnv, resolveChatConfig } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK, loadNotebookFile, saveNotebookFile } from '../core/notebook.js';
+import type { ChatTurn, CompanionEngineFactory, NotebookDiff, TurnTrace } from '../core/types.js';
+import { createProactiveScheduler } from '../proactive/scheduler.js';
 import type {
-  ChatTurn,
-  CompanionEngineFactory,
-  NotebookDiff,
-  TurnTrace,
-} from '../core/types.js';
+  CuriositySource,
+  IncidentRecorder,
+  ProactiveConfig,
+  ProactiveMetadata,
+  ProactiveSseEvent,
+} from '../proactive/types.js';
 
 const WEB_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(WEB_DIR, '../..');
+const MAX_SSE_BUFFER = 50;
+
+export type WebChatTurn = ChatTurn & { proactive?: ProactiveMetadata };
 
 export interface WebServerOptions {
   port?: number;
@@ -21,6 +27,12 @@ export interface WebServerOptions {
   notebookPath?: string;
   persistNotebook?: boolean;
   modelName?: string;
+  proactive?: Partial<ProactiveConfig>;
+  curiositySource?: CuriositySource;
+  incidentRecorder?: IncidentRecorder;
+  autoStartScheduler?: boolean;
+  now?: () => number;
+  random?: () => number;
 }
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
@@ -38,17 +50,36 @@ async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
   return JSON.parse(raw) as T;
 }
 
+function formatSseFrame(eventId: number, eventName: string, data: unknown): string {
+  return `id: ${eventId}\nevent: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+function parseLastEventId(req: IncomingMessage, searchParams: URLSearchParams): number {
+  const headerRaw = req.headers['last-event-id'];
+  const headerVal = Array.isArray(headerRaw) ? headerRaw[0] : headerRaw;
+  const raw = headerVal ?? searchParams.get('lastEventId') ?? '';
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 export function createWebServer(opts: WebServerOptions = {}) {
   const engineFactory = opts.engineFactory ?? createCompanionEngine;
   const notebookPath = opts.notebookPath ?? path.join(REPO_ROOT, 'data', 'notebook.md');
   const persistNotebook = opts.persistNotebook ?? true;
   const htmlPath = path.join(WEB_DIR, 'index.html');
+  const nowFn = opts.now ?? (() => Date.now());
 
   const initialNb = persistNotebook ? loadNotebookFile(notebookPath) : DEFAULT_NOTEBOOK;
   let session = engineFactory({ initialNotebook: initialNb });
-  let history: ChatTurn[] = [];
+  let history: WebChatTurn[] = [];
   let lastTrace: TurnTrace | null = null;
   let lastNotebookDiff: NotebookDiff | null = null;
+  let lastProactive: ProactiveMetadata | null = null;
+  let inFlightChatCount = 0;
+  let activityEpoch = 0;
+  let nextEventId = 0;
+  let eventBuffer: ProactiveSseEvent[] = [];
+  const sseClients = new Set<ServerResponse>();
   const modelName = opts.modelName ?? resolveChatConfig().model;
 
   const persistIfEnabled = () => {
@@ -57,8 +88,65 @@ export function createWebServer(opts: WebServerOptions = {}) {
     }
   };
 
+  const broadcastSse = (event: ProactiveSseEvent) => {
+    const frame = formatSseFrame(event.eventId, 'proactive', event);
+    for (const client of sseClients) {
+      if (!client.writableEnded) {
+        client.write(frame);
+      }
+    }
+  };
+
+  const scheduler = createProactiveScheduler({
+    config: opts.proactive,
+    curiositySource: opts.curiositySource,
+    incidentRecorder: opts.incidentRecorder,
+    now: nowFn,
+    random: opts.random,
+    getSession: () => session,
+    getHistory: () => history,
+    getActiveSseClients: () => sseClients.size,
+    isUserInFlight: () => inFlightChatCount > 0,
+    getEpoch: () => activityEpoch,
+    onProactiveMessage: (payload) => {
+      nextEventId += 1;
+      const meta: ProactiveMetadata = { ...payload.turn.proactive, eventId: nextEventId };
+      const turn: ChatTurn & { proactive: ProactiveMetadata } = { ...payload.turn, proactive: meta };
+      const event: ProactiveSseEvent = {
+        eventId: nextEventId,
+        turn,
+        trace: payload.trace,
+        notebook: payload.notebook,
+      };
+      history.push(turn);
+      lastTrace = payload.trace;
+      lastProactive = meta;
+      if (payload.trace.notebookDiff.updated) {
+        lastNotebookDiff = payload.trace.notebookDiff;
+        persistIfEnabled();
+      }
+      eventBuffer.push(event);
+      if (eventBuffer.length > MAX_SSE_BUFFER) {
+        eventBuffer.shift();
+      }
+      broadcastSse(event);
+      return event;
+    },
+  });
+
+  const keepAliveTimer = setInterval(() => {
+    for (const client of sseClients) {
+      if (!client.writableEnded) client.write(': keep-alive\n\n');
+    }
+  }, 25_000);
+  keepAliveTimer.unref?.();
+
+  const shouldAutoStart = opts.autoStartScheduler ?? opts.proactive?.enabled !== false;
+  if (shouldAutoStart) scheduler.start();
+
   const server = http.createServer(async (req, res) => {
-    const urlPath = (req.url || '/').split('?')[0];
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    const urlPath = parsedUrl.pathname;
     const method = req.method || 'GET';
 
     try {
@@ -69,14 +157,50 @@ export function createWebServer(opts: WebServerOptions = {}) {
         return;
       }
 
+      if (method === 'GET' && urlPath === '/api/events') {
+        const lastEventId = parseLastEventId(req, parsedUrl.searchParams);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+        res.write(': connected\n\n');
+        sseClients.add(res);
+        for (const ev of eventBuffer) {
+          if (ev.eventId > lastEventId && !res.writableEnded) {
+            res.write(formatSseFrame(ev.eventId, 'proactive', ev));
+          }
+        }
+        const cleanup = () => {
+          sseClients.delete(res);
+        };
+        req.on('close', cleanup);
+        res.on('close', cleanup);
+        return;
+      }
+
       if (method === 'GET' && urlPath === '/api/state') {
         sendJson(res, 200, {
           history,
           notebook: session.getNotebook(),
           lastTrace,
           lastNotebookDiff,
+          lastProactive,
+          proactiveStatus: scheduler.getStatus(),
           model: modelName,
         });
+        return;
+      }
+
+      if (method === 'GET' && urlPath === '/api/proactive/status') {
+        sendJson(res, 200, scheduler.getStatus());
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/proactive/tick') {
+        const outcome = await scheduler.tickOnce();
+        sendJson(res, 200, { outcome, status: scheduler.getStatus() });
         return;
       }
 
@@ -94,24 +218,32 @@ export function createWebServer(opts: WebServerOptions = {}) {
           return;
         }
 
-        history.push({ role: 'user', content: message, timestamp: new Date().toISOString() });
-        const result = await session.reply(message);
-        history.push({
-          role: 'assistant',
-          content: result.reply,
-          timestamp: new Date().toISOString(),
-        });
-        lastTrace = result.trace;
-        if (result.trace.notebookDiff.updated) {
-          lastNotebookDiff = result.trace.notebookDiff;
-          persistIfEnabled();
+        inFlightChatCount += 1;
+        activityEpoch += 1;
+        scheduler.notifyUserActivity(nowFn());
+        try {
+          history.push({ role: 'user', content: message, timestamp: new Date(nowFn()).toISOString() });
+          const result = await session.reply(message);
+          history.push({
+            role: 'assistant',
+            content: result.reply,
+            timestamp: new Date(nowFn()).toISOString(),
+          });
+          lastTrace = result.trace;
+          lastProactive = null;
+          if (result.trace.notebookDiff.updated) {
+            lastNotebookDiff = result.trace.notebookDiff;
+            persistIfEnabled();
+          }
+          sendJson(res, 200, {
+            reply: result.reply,
+            trace: result.trace,
+            notebook: session.getNotebook(),
+          });
+        } finally {
+          inFlightChatCount = Math.max(0, inFlightChatCount - 1);
+          scheduler.notifyUserActivity(nowFn());
         }
-
-        sendJson(res, 200, {
-          reply: result.reply,
-          trace: result.trace,
-          notebook: session.getNotebook(),
-        });
         return;
       }
 
@@ -132,10 +264,14 @@ export function createWebServer(opts: WebServerOptions = {}) {
           return;
         }
         const nextNb = body.resetNotebook ? DEFAULT_NOTEBOOK : session.getNotebook();
+        activityEpoch += 1;
         session = engineFactory({ initialNotebook: nextNb });
         history = [];
         lastTrace = null;
         lastNotebookDiff = null;
+        lastProactive = null;
+        eventBuffer = [];
+        scheduler.reset(nowFn());
         if (body.resetNotebook) {
           persistIfEnabled();
         }
@@ -147,6 +283,15 @@ export function createWebServer(opts: WebServerOptions = {}) {
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  server.on('close', () => {
+    scheduler.stop();
+    clearInterval(keepAliveTimer);
+    for (const client of sseClients) {
+      if (!client.writableEnded) client.end();
+    }
+    sseClients.clear();
   });
 
   return server;

@@ -86,6 +86,19 @@
     }
     .bubble.user { align-self: flex-end; background: var(--user-bg); }
     .bubble.assistant { align-self: flex-start; background: var(--bot-bg); border: 1px solid var(--border); }
+    .bubble.assistant.proactive { border-color: #4f7ab8; background: #1d2638; }
+    .proactive-badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #a9ccff;
+      background: rgba(106, 169, 255, 0.16);
+      border: 1px solid rgba(106, 169, 255, 0.35);
+      border-radius: 999px;
+      padding: 1px 8px;
+      margin-bottom: 5px;
+    }
+    .proactive-reason { font-size: 11px; color: var(--muted); margin-top: 4px; }
     .empty { color: var(--muted); font-size: 13px; text-align: center; margin-top: 40px; }
     #composer {
       padding: 12px 16px;
@@ -193,6 +206,10 @@
         <div class="metric"><div class="label">Notebook</div><div class="val" id="mNbChars">0 / 450</div></div>
       </div>
       <section class="card">
+        <h3>主動發話與 SSE 狀態</h3>
+        <pre id="xProactive">連線中…</pre>
+      </section>
+      <section class="card">
         <h3>目前活筆記本（notebook.md）</h3>
         <pre id="xNotebook">—</pre>
       </section>
@@ -218,6 +235,37 @@
     const messagesEl = $('messages');
     const inputEl = $('input');
     const layoutEl = $('layout');
+    const seenEventIds = new Set();
+    let sseState = '連線中';
+    let lastLoadedState = null;
+
+    const SOURCE_LABELS = {
+      idle: 'Idle Gap（動態靜默間隔）',
+      curiosity: 'Fresh Curiosity Thought（新鮮念頭）',
+      unfinished: 'Unfinished Thread（未完話題）',
+    };
+
+    function createBubble(turn) {
+      const div = document.createElement('div');
+      const isProactive = turn.role === 'assistant' && Boolean(turn.proactive);
+      div.className = 'bubble ' + turn.role + (isProactive ? ' proactive' : '');
+      if (isProactive) {
+        const badge = document.createElement('div');
+        badge.className = 'proactive-badge';
+        badge.textContent = '主動發話 · ' + (SOURCE_LABELS[turn.proactive.source] || turn.proactive.source);
+        div.appendChild(badge);
+        const body = document.createElement('div');
+        body.textContent = turn.content;
+        div.appendChild(body);
+        const reason = document.createElement('div');
+        reason.className = 'proactive-reason';
+        reason.textContent = '理由：' + turn.proactive.reason;
+        div.appendChild(reason);
+      } else {
+        div.textContent = turn.content;
+      }
+      return div;
+    }
 
     function renderHistory(history) {
       messagesEl.innerHTML = '';
@@ -229,15 +277,36 @@
         return;
       }
       for (const turn of history) {
-        const div = document.createElement('div');
-        div.className = 'bubble ' + turn.role;
-        div.textContent = turn.content;
-        messagesEl.appendChild(div);
+        if (turn.proactive && turn.proactive.eventId) seenEventIds.add(turn.proactive.eventId);
+        messagesEl.appendChild(createBubble(turn));
       }
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
-    function renderXray({ model, notebook, trace, diff }) {
+    function renderProactivePanel(lastProactive, status) {
+      const lines = [`SSE 連線：${sseState}`];
+      if (lastProactive) {
+        lines.push(`本輪類型：主動發話（#${lastProactive.eventId}）`);
+        lines.push(`觸發來源：${SOURCE_LABELS[lastProactive.source] || lastProactive.source}`);
+        lines.push(`觸發理由：${lastProactive.reason}`);
+      } else {
+        lines.push('本輪類型：一般回覆');
+      }
+      if (status) {
+        lines.push(`連續未讀：${status.unansweredStreak} / ${status.maxUnansweredStreak}`);
+        if (status.lastSkipReason) lines.push(`最近跳過：${status.lastSkipReason}`);
+        if (status.consecutiveFailures > 0) {
+          lines.push(`退避自癒：連續失敗 ${status.consecutiveFailures} 次，退避 ${status.currentBackoffMs} ms`);
+        }
+        if (status.incidents && status.incidents.length > 0) {
+          const latest = status.incidents[status.incidents.length - 1];
+          lines.push(`最近事故：${latest.message}`);
+        }
+      }
+      $('xProactive').textContent = lines.join('\n');
+    }
+
+    function renderXray({ model, notebook, trace, diff, lastProactive, proactiveStatus }) {
       if (model) $('mModel').textContent = model;
       const nb = notebook || '';
       $('xNotebook').textContent = nb || '（空）';
@@ -259,17 +328,59 @@
         $('xDiffBefore').textContent = activeDiff.before || '（空）';
         $('xDiffAfter').textContent = activeDiff.after || '（空）';
       }
+      renderProactivePanel(lastProactive, proactiveStatus);
     }
 
     async function loadState() {
       const res = await fetch('/api/state');
       const data = await res.json();
+      lastLoadedState = data;
       renderHistory(data.history);
       renderXray({
         model: data.model,
         notebook: data.notebook,
         trace: data.lastTrace,
         diff: data.lastNotebookDiff,
+        lastProactive: data.lastProactive,
+        proactiveStatus: data.proactiveStatus,
+      });
+    }
+
+    function connectSse() {
+      if (typeof EventSource === 'undefined') {
+        sseState = '瀏覽器不支援 EventSource';
+        return;
+      }
+      const es = new EventSource('/api/events');
+      es.onopen = () => {
+        sseState = '已連線（即時接收主動發話）';
+        renderProactivePanel(lastLoadedState?.lastProactive, lastLoadedState?.proactiveStatus);
+      };
+      es.onerror = () => {
+        sseState = '重連中…';
+        renderProactivePanel(lastLoadedState?.lastProactive, lastLoadedState?.proactiveStatus);
+      };
+      es.addEventListener('proactive', (evt) => {
+        const payload = JSON.parse(evt.data);
+        if (seenEventIds.has(payload.eventId)) return;
+        seenEventIds.add(payload.eventId);
+        const emptyEl = messagesEl.querySelector('.empty');
+        if (emptyEl) emptyEl.remove();
+        messagesEl.appendChild(createBubble(payload.turn));
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+        lastLoadedState = {
+          ...(lastLoadedState || {}),
+          notebook: payload.notebook,
+          lastTrace: payload.trace,
+          lastProactive: payload.turn.proactive,
+        };
+        renderXray({
+          model: lastLoadedState.model,
+          notebook: payload.notebook,
+          trace: payload.trace,
+          lastProactive: payload.turn.proactive,
+          proactiveStatus: lastLoadedState.proactiveStatus,
+        });
       });
     }
 
@@ -301,7 +412,12 @@
       try {
         const res = await fetch('/api/flush', { method: 'POST' });
         const data = await res.json();
-        renderXray({ notebook: data.notebook, diff: data.diff });
+        renderXray({
+          notebook: data.notebook,
+          diff: data.diff,
+          lastProactive: lastLoadedState?.lastProactive,
+          proactiveStatus: lastLoadedState?.proactiveStatus,
+        });
       } finally {
         $('btnFlush').disabled = false;
       }
@@ -313,6 +429,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ resetNotebook: false }),
       });
+      seenEventIds.clear();
       $('xSystemPrompt').textContent = '送出訊息後顯示';
       $('xMessages').textContent = '[]';
       $('mLatency').textContent = '—';
@@ -325,7 +442,7 @@
       $('btnToggleXray').textContent = hidden ? '顯示 X-Ray' : '隱藏 X-Ray';
     });
 
-    loadState();
+    loadState().then(connectSse);
   </script>
 </body>
 </html>
