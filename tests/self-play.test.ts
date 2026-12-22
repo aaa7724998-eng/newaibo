@@ -78,7 +78,7 @@ describe('eval/self-play runSelfPlay', () => {
     const idleTurn = report.transcript.find((t) => t.perturbation === 'idle-gap');
     expect(idleTurn?.turn).toBe(12);
     expect(idleTurn?.agent).toBe('A');
-    expect(report.diagnostics.idleGapInitiation.idleApiSupported).toBe(false);
+    expect(report.diagnostics.idleGapInitiation.idleApiSupported).toBe(true);
     expect(report.diagnostics.idleGapInitiation.nonAbrupt).toBe(true);
 
     expect(report.diagnostics.dualSubjectMemoryEvolution.A.withinBudget).toBe(true);

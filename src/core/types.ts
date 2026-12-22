@@ -48,8 +48,14 @@ export interface ReplyResult {
   trace: TurnTrace;
 }
 
+export interface IdleTriggerOptions {
+  idleMinutes?: number;
+  hint?: string;
+}
+
 export interface CompanionSession {
   reply(userMessage: string): Promise<ReplyResult>;
+  initiateFromIdle?(opts?: IdleTriggerOptions): Promise<ReplyResult>;
   getNotebook(): string;
   flushNotebook(): Promise<NotebookDiff>;
 }

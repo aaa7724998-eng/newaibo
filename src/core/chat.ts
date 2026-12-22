@@ -1,11 +1,12 @@
 import { callChatCompletion, resolveChatConfig, type LlmCaller } from './llm.js';
 import { DEFAULT_NOTEBOOK, refineNotebook, sanitizeNotebook } from './notebook.js';
 import { DEFAULT_PERSONA } from './persona.js';
-import { buildPrompt } from './prompt.js';
+import { buildIdlePrompt, buildPrompt } from './prompt.js';
 import type {
   ChatTurn,
   CompanionEngineFactory,
   CompanionSession,
+  IdleTriggerOptions,
   LlmRoleConfig,
   NotebookDiff,
   ReplyResult,
@@ -75,6 +76,49 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
     return job;
   }
 
+  async function executeTurn(
+    built: ReturnType<typeof buildPrompt>,
+    notebookBefore: string,
+  ): Promise<ReplyResult> {
+    const started = Date.now();
+    const replyText = await caller(llmConfig, built.messages);
+    const latencyMs = Date.now() - started;
+
+    history.push({
+      role: 'assistant',
+      content: replyText,
+      timestamp: new Date().toISOString(),
+    });
+
+    const notebookAfter = notebook;
+    const notebookDiff: NotebookDiff = {
+      before: notebookBefore,
+      after: notebookAfter,
+      updated: notebookBefore !== notebookAfter,
+      reason: notebookBefore !== notebookAfter ? 'background-refine' : undefined,
+    };
+    lastSeenNotebook = notebookAfter;
+
+    if (turnsSinceRefine >= refineInterval && !pendingRefine) {
+      void startRefine(`turn-${turnIndex}-interval`);
+    }
+
+    const trace: TurnTrace = {
+      turnIndex,
+      systemPrompt: built.systemPrompt,
+      systemPromptChars: built.systemPromptChars,
+      messages: built.messages,
+      notebookBefore,
+      notebookAfter,
+      notebookDiff,
+      reply: replyText,
+      latencyMs,
+      model: llmConfig.model,
+    };
+
+    return { reply: replyText, trace };
+  }
+
   return {
     async reply(userMessage: string): Promise<ReplyResult> {
       const cleanedUser = userMessage.trim();
@@ -88,46 +132,17 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
       turnsSinceRefine += 1;
 
       const notebookBefore = lastSeenNotebook;
-      const notebookAtPrompt = notebook;
-      const built = buildPrompt(persona, notebookAtPrompt, history);
+      const built = buildPrompt(persona, notebook, history);
+      return executeTurn(built, notebookBefore);
+    },
 
-      const started = Date.now();
-      const replyText = await caller(llmConfig, built.messages);
-      const latencyMs = Date.now() - started;
+    async initiateFromIdle(opts: IdleTriggerOptions = {}): Promise<ReplyResult> {
+      turnIndex += 1;
+      turnsSinceRefine += 1;
 
-      history.push({
-        role: 'assistant',
-        content: replyText,
-        timestamp: new Date().toISOString(),
-      });
-
-      const notebookAfter = notebook;
-      const notebookDiff: NotebookDiff = {
-        before: notebookBefore,
-        after: notebookAfter,
-        updated: notebookBefore !== notebookAfter,
-        reason: notebookBefore !== notebookAfter ? 'background-refine' : undefined,
-      };
-      lastSeenNotebook = notebookAfter;
-
-      if (turnsSinceRefine >= refineInterval && !pendingRefine) {
-        void startRefine(`turn-${turnIndex}-interval`);
-      }
-
-      const trace: TurnTrace = {
-        turnIndex,
-        systemPrompt: built.systemPrompt,
-        systemPromptChars: built.systemPromptChars,
-        messages: built.messages,
-        notebookBefore,
-        notebookAfter,
-        notebookDiff,
-        reply: replyText,
-        latencyMs,
-        model: llmConfig.model,
-      };
-
-      return { reply: replyText, trace };
+      const notebookBefore = lastSeenNotebook;
+      const built = buildIdlePrompt(persona, notebook, history, opts);
+      return executeTurn(built, notebookBefore);
     },
 
     getNotebook(): string {

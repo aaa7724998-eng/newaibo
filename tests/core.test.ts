@@ -12,6 +12,7 @@ import { DEFAULT_PERSONA } from '../src/core/persona.js';
 import {
   SLIDING_WINDOW_MESSAGES,
   SYSTEM_PROMPT_MAX_CHARS,
+  buildIdlePrompt,
   buildPrompt,
 } from '../src/core/prompt.js';
 import type { ChatTurn, LlmMessage } from '../src/core/types.js';
@@ -139,5 +140,40 @@ describe('companion engine invariants', () => {
     expect(refineCalls).toBe(1);
     expect(diff2.updated).toBe(false);
     expect(diff2.reason).toBe('no-new-turns');
+  });
+
+  it('supports initiateFromIdle with 1 LLM call and keeps synthetic cues out of history', async () => {
+    const built = buildIdlePrompt(DEFAULT_PERSONA, DEFAULT_NOTEBOOK, [], {
+      idleMinutes: 95,
+      hint: '剛泡完茶',
+    });
+    expect(built.systemPromptChars).toBeLessThanOrEqual(SYSTEM_PROMPT_MAX_CHARS);
+    expect(built.messages[built.messages.length - 1].role).toBe('user');
+    expect(built.messages[built.messages.length - 1].content).toContain('約 1.6 小時');
+    expect(built.messages[built.messages.length - 1].content).toContain('剛泡完茶');
+
+    const calls: LlmMessage[][] = [];
+    const session = createCompanionEngineWithOptions({
+      initialNotebook: DEFAULT_NOTEBOOK,
+      llmConfig: { apiKey: 'test-key', model: 'mock-model' },
+      refineInterval: 5,
+      caller: async (_cfg, messages) => {
+        calls.push(messages);
+        return calls.length === 1 ? '欸，剛泡好玄米茶想到你。' : '哈哈對啊！';
+      },
+    });
+
+    const idleRes = await session.initiateFromIdle!({ idleMinutes: 95 });
+    expect(calls).toHaveLength(1);
+    expect(idleRes.trace.turnIndex).toBe(1);
+    expect(idleRes.trace.systemPromptChars).toBeLessThanOrEqual(SYSTEM_PROMPT_MAX_CHARS);
+    expect(idleRes.reply).toContain('玄米茶');
+
+    await session.reply('真的假的，我剛也在找茶喝');
+    expect(calls).toHaveLength(2);
+    const secondHistory = calls[1].slice(1);
+    expect(secondHistory).toHaveLength(2);
+    expect(secondHistory[0]).toEqual({ role: 'assistant', content: '欸，剛泡好玄米茶想到你。' });
+    expect(secondHistory[1]).toEqual({ role: 'user', content: '真的假的，我剛也在找茶喝' });
   });
 });
