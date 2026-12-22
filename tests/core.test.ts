@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import { createCompanionEngineWithOptions } from '../src/core/chat.js';
+import { DEFAULT_NOTEBOOK, NOTEBOOK_MAX_CHARS, sanitizeNotebook } from '../src/core/notebook.js';
+import { DEFAULT_PERSONA } from '../src/core/persona.js';
+import {
+  SLIDING_WINDOW_MESSAGES,
+  SYSTEM_PROMPT_MAX_CHARS,
+  buildPrompt,
+} from '../src/core/prompt.js';
+import type { ChatTurn, LlmMessage } from '../src/core/types.js';
+
+describe('prompt builder', () => {
+  it('assembles persona, notebook, and sliding window cleanly within cap', () => {
+    const turns: ChatTurn[] = Array.from({ length: 20 }, (_, i) => ({
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      content: `msg-${i + 1}`,
+      timestamp: '2026-12-22T00:00:00Z',
+    }));
+
+    const built = buildPrompt(DEFAULT_PERSONA, DEFAULT_NOTEBOOK, turns);
+    expect(built.systemPromptChars).toBe(built.systemPrompt.length);
+    expect(built.systemPromptChars).toBeLessThanOrEqual(SYSTEM_PROMPT_MAX_CHARS);
+    expect(built.systemPrompt).toContain('阿圓');
+    expect(built.messages[0].role).toBe('system');
+    expect(built.messages.length).toBe(1 + SLIDING_WINDOW_MESSAGES);
+    expect(built.messages[1].content).toBe('msg-9');
+    expect(built.messages[built.messages.length - 1].content).toBe('msg-20');
+  });
+
+  it('trims oversized notebook to respect SYSTEM_PROMPT_MAX_CHARS', () => {
+    const hugeNb = '長筆記'.repeat(600);
+    const built = buildPrompt(DEFAULT_PERSONA, hugeNb, []);
+    expect(built.systemPromptChars).toBeLessThanOrEqual(SYSTEM_PROMPT_MAX_CHARS);
+  });
+});
+
+describe('notebook sanitizer', () => {
+  it('strips code fences and timestamps and caps at NOTEBOOK_MAX_CHARS', () => {
+    const raw =
+      '```markdown\n## 對這人的印象\n2026-12-22T01:02:03Z [2026-12-22] 愛喝紅茶。\n' +
+      '記得很多事情。'.repeat(80) +
+      '\n```';
+    const cleaned = sanitizeNotebook(raw);
+    expect(cleaned.startsWith('```')).toBe(false);
+    expect(cleaned).not.toContain('2026-12-22T');
+    expect(cleaned).not.toContain('[2026-12-22]');
+    expect(cleaned.length).toBeLessThanOrEqual(NOTEBOOK_MAX_CHARS);
+  });
+});
+
+describe('companion engine invariants', () => {
+  it('makes strictly 1 LLM call per reply and emits complete TurnTrace', async () => {
+    const calls: LlmMessage[][] = [];
+    const session = createCompanionEngineWithOptions({
+      initialNotebook: DEFAULT_NOTEBOOK,
+      llmConfig: { apiKey: 'test-key', model: 'mock-model' },
+      refineInterval: 3,
+      caller: async (_cfg, messages) => {
+        calls.push(messages);
+        return `reply-${calls.length}`;
+      },
+    });
+
+    const r1 = await session.reply('嗨');
+    expect(calls).toHaveLength(1);
+    expect(r1.trace.turnIndex).toBe(1);
+    expect(r1.trace.model).toBe('mock-model');
+    expect(r1.trace.systemPromptChars).toBeLessThanOrEqual(SYSTEM_PROMPT_MAX_CHARS);
+    expect(r1.trace.messages[r1.trace.messages.length - 1].content).toBe('嗨');
+
+    await session.reply('好累喔');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('triggers background notebook refine on turn 3 and deduplicates flushNotebook', async () => {
+    let refineCalls = 0;
+    const session = createCompanionEngineWithOptions({
+      initialNotebook: '## 對這人的印象\n舊印象\n',
+      llmConfig: { apiKey: 'test-key', model: 'mock-model' },
+      refineInterval: 3,
+      caller: async (_cfg, messages) => {
+        if (messages[0].content.includes('你在整理自己腦海裡')) {
+          refineCalls += 1;
+          await new Promise((r) => setTimeout(r, 15));
+          return '## 對這人的印象\n剛搬回台中\n\n## 最近發生的事\n改喝燕麥拿鐵\n\n## 記在心裡的小事\n養橘貓';
+        }
+        return '好啦我知道了';
+      },
+    });
+
+    await session.reply('我搬回台中了');
+    await session.reply('現在改進辦公室');
+    await session.reply('最近都喝燕麥拿鐵');
+
+    const diff1 = await session.flushNotebook();
+    expect(refineCalls).toBe(1);
+    expect(diff1.updated).toBe(true);
+    expect(diff1.after).toContain('台中');
+
+    // Second flush with no new turns should be a no-op
+    const diff2 = await session.flushNotebook();
+    expect(refineCalls).toBe(1);
+    expect(diff2.updated).toBe(false);
+    expect(diff2.reason).toBe('no-new-turns');
+  });
+});

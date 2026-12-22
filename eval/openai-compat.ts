@@ -45,8 +45,13 @@ export function resolveRoleConfig(role: EvalRole): LlmRoleConfig {
     process.env.OPENAI_BASE_URL ||
     DEFAULT_GEMINI_OPENAI_BASE_URL
   ).replace(/\/+$/, '');
-  const defaultModel = role === 'judge' ? 'gemini-2.5-pro' : 'gemini-2.5-flash';
+  const defaultModel = role === 'judge' ? 'gemini-3-flash-preview' : 'gemini-2.5-flash';
   const model = process.env[`${prefix}_MODEL`] || defaultModel;
+  const defaultEffort = role === 'judge' ? 'low' : 'none';
+  const rawEffort = process.env[`${prefix}_REASONING_EFFORT`] || defaultEffort;
+  const reasoningEffort = ['none', 'low', 'medium', 'high'].includes(rawEffort)
+    ? (rawEffort as LlmRoleConfig['reasoningEffort'])
+    : defaultEffort;
 
   if (!apiKey) {
     throw new Error(
@@ -59,6 +64,7 @@ export function resolveRoleConfig(role: EvalRole): LlmRoleConfig {
     baseUrl,
     model,
     temperature: role === 'judge' ? 0.1 : 0.7,
+    reasoningEffort,
   };
 }
 
@@ -68,38 +74,58 @@ interface ChatCompletionResponse {
   }>;
 }
 
+function parseRetryAfterMs(headerVal: string | null): number | null {
+  if (!headerVal) return null;
+  const secs = Number(headerVal);
+  if (Number.isFinite(secs) && secs >= 0) {
+    return Math.min(secs * 1000, 30_000);
+  }
+  return null;
+}
+
 export async function chatCompletion(
   config: LlmRoleConfig,
   messages: LlmMessage[],
   opts: { timeoutMs?: number; maxRetries?: number } = {},
 ): Promise<string> {
   const timeoutMs = opts.timeoutMs ?? 60_000;
-  const maxRetries = opts.maxRetries ?? 2;
+  const maxRetries = opts.maxRetries ?? 5;
+  const paceMs = Number(process.env.EVAL_PACE_MS ?? '300');
   const url = `${config.baseUrl}/chat/completions`;
 
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (paceMs > 0) {
+      await new Promise((r) => setTimeout(r, paceMs));
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
+      const payload: Record<string, unknown> = {
+        model: config.model,
+        messages,
+        temperature: config.temperature ?? 0.7,
+      };
+      if (config.reasoningEffort) {
+        payload.reasoning_effort = config.reasoningEffort;
+      }
+
       const res = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${config.apiKey}`,
         },
-        body: JSON.stringify({
-          model: config.model,
-          messages,
-          temperature: config.temperature ?? 0.7,
-        }),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       });
       if (!res.ok) {
         const retryable = res.status === 429 || res.status >= 500;
         const body = await res.text();
         if (retryable && attempt < maxRetries) {
-          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+          const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'));
+          const backoff = retryAfter ?? Math.min(2000 * 2 ** attempt, 30_000);
+          await new Promise((r) => setTimeout(r, backoff));
           continue;
         }
         throw new Error(`LLM request failed (${res.status}): ${body.slice(0, 300)}`);
@@ -113,7 +139,8 @@ export async function chatCompletion(
     } catch (err) {
       lastError = err;
       if (attempt < maxRetries) {
-        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        const backoff = Math.min(2000 * 2 ** attempt, 30_000);
+        await new Promise((r) => setTimeout(r, backoff));
         continue;
       }
     } finally {

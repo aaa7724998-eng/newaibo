@@ -16,6 +16,7 @@ export interface LlmRoleConfig {
   baseUrl: string;
   model: string;
   temperature?: number;
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
 }
 
 export interface NotebookDiff {

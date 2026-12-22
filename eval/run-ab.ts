@@ -32,6 +32,7 @@ const RECEIPT_PATH = path.join(REPO_ROOT, 'eval', '.last-pass.json');
 function parseArgs(argv: string[]) {
   const args = {
     dryRun: false,
+    auditBaseline: false,
     noWrite: false,
     baselineRef: 'HEAD',
     hypothesis: 'unspecified',
@@ -39,6 +40,7 @@ function parseArgs(argv: string[]) {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--dry-run') args.dryRun = true;
+    else if (a === '--audit-baseline') args.auditBaseline = true;
     else if (a === '--no-write') args.noWrite = true;
     else if (a === '--baseline-ref' && argv[i + 1]) args.baselineRef = argv[++i];
     else if (a === '--hypothesis' && argv[i + 1]) args.hypothesis = argv[++i];
@@ -195,6 +197,44 @@ function saveRealRun(
   return outDir;
 }
 
+async function runBaselineAudit(scenarios: GoldenScenario[]) {
+  loadDotEnv(REPO_ROOT);
+  const chatConfig = resolveRoleConfig('chat');
+  const simUserConfig = resolveRoleConfig('sim_user');
+  const engineFactory = await loadEngineFactoryFromDir(REPO_ROOT);
+  const simUser = createLlmSimUserResponder(simUserConfig);
+
+  const artifacts: Record<
+    string,
+    { run: ScenarioRunResult; notebookHealth: { ok: boolean; reasons: string[] } }
+  > = {};
+
+  for (const scenario of scenarios) {
+    console.log(`[eval:audit] Running ${scenario.id} (${scenario.turns} turns)...`);
+    const run = await runScenarioSession(scenario, engineFactory, simUser, chatConfig);
+    const notebookHealth =
+      scenario.midSessionTriggerTurn !== undefined
+        ? checkNotebookHealth(run.notebookAfter, scenario)
+        : { ok: true, reasons: [] };
+    artifacts[scenario.id] = { run, notebookHealth };
+    console.log(
+      `  -> turns=${run.transcript.length / 2} notebookChars=${run.notebookAfter.length} notebookOk=${notebookHealth.ok}`,
+    );
+    if (!notebookHealth.ok) {
+      console.log(`     reasons: ${notebookHealth.reasons.join('; ')}`);
+    }
+  }
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const outDir = path.join(RUNS_DIR, `baseline-audit-${stamp}`);
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(outDir, 'transcripts.json'),
+    JSON.stringify({ mode: 'baseline-audit', model: chatConfig.model, artifacts }, null, 2),
+  );
+  console.log(`[eval:audit] Saved baseline audit to ${path.relative(REPO_ROOT, outDir)}`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const scenarios = loadScenarios();
@@ -209,6 +249,11 @@ async function main() {
     console.log(
       '[eval:ab] Phase 0 detected: src/core/chat.ts does not exist yet. Run `npm run eval:dry` to verify the harness.',
     );
+    return;
+  }
+
+  if (args.auditBaseline) {
+    await runBaselineAudit(scenarios);
     return;
   }
 

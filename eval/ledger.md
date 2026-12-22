@@ -14,3 +14,4 @@
 | Round | Date | Hypothesis | Diff Summary | Blind Score (C-B-T) | Hard Fails | Verdict | Root Cause / Lesson Learned |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 0 | 2026-12-22 | Phase 0 bootstrap：骨架、憲法、守衛、Hooks、Skill 與 6 情境盲測框架（尚無業務碼） | Initial scaffold (`AGENTS.md`, `scripts/guard.mjs`, `src/core/types.ts`, `eval/`, `.agents/`) | dry-run ok | 0 | BOOTSTRAP | 驗證閉環與防作弊鎖已就緒，待 Phase 1 建立極簡核心引擎與 X-Ray UI。 |
+| 1 | 2026-12-22 | Phase 1 Baseline：極簡 6 檔核心引擎（阿圓人設、活筆記本、單次主呼叫）＋ CLI ＋ Web X-Ray | `src/core/{llm,persona,notebook,prompt,chat,types}.ts` (536 lines), `src/cli/chat.ts`, `src/web/*`, `eval/openai-compat.ts` (`gemini-3-flash-preview` judge) | baseline | 0 | BASELINE | 1-turn smoke check ok (`systemPromptChars=423/1200`, `nbChars=58/450`); 已啟用 `--audit-baseline` 準備進行真實 6 情境診斷。 |
