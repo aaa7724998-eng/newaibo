@@ -6,6 +6,9 @@ import { createCompanionEngine } from '../core/chat.js';
 import { loadLocalEnv, resolveChatConfig } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK, loadNotebookFile, saveNotebookFile } from '../core/notebook.js';
 import type { ChatTurn, CompanionEngineFactory, NotebookDiff, TurnTrace } from '../core/types.js';
+import { createCuriosityManager } from '../curiosity/manager.js';
+import { createFileCuriosityStore, createMemoryCuriosityStore } from '../curiosity/queue.js';
+import type { CuriosityFeedConfig, CuriosityManager } from '../curiosity/types.js';
 import { createProactiveScheduler } from '../proactive/scheduler.js';
 import type {
   CuriositySource,
@@ -30,6 +33,8 @@ export interface WebServerOptions {
   modelName?: string;
   proactive?: ProactiveConfigPatch;
   curiositySource?: CuriositySource;
+  curiosityFeed?: Partial<CuriosityFeedConfig>;
+  curiosityPath?: string;
   incidentRecorder?: IncidentRecorder;
   autoStartScheduler?: boolean;
   keepAliveMs?: number;
@@ -99,8 +104,20 @@ export function createWebServer(opts: WebServerOptions = {}) {
     }
   };
 
+  const curiosityPath = opts.curiosityPath ?? path.join(REPO_ROOT, 'data', 'curiosity.json');
+  let curiosityManager: CuriosityManager | null = null;
+  const activeCuriositySource: CuriositySource = opts.curiositySource ?? (curiosityManager = createCuriosityManager({
+    store: persistNotebook ? createFileCuriosityStore(curiosityPath) : createMemoryCuriosityStore(),
+    getNotebook: () => session.getNotebook(),
+    getTimeZone: () => opts.proactive?.quietHours?.timeZone,
+    feedConfig: opts.curiosityFeed,
+    now: nowFn,
+  }));
+  const getCuriosityStatus = () => (curiosityManager ? curiosityManager.getStatus(nowFn()) : null);
+  const attachCuriosity = (status: ProactiveStateSnapshot) => ({ ...status, curiosityStatus: getCuriosityStatus() });
+
   const formatStatusFrame = (status: ProactiveStateSnapshot) =>
-    `event: status\ndata: ${JSON.stringify(status)}\n\n`;
+    `event: status\ndata: ${JSON.stringify(attachCuriosity(status))}\n\n`;
 
   const broadcastSseStatus = (status: ProactiveStateSnapshot) => {
     if (sseClients.size === 0) return;
@@ -114,7 +131,7 @@ export function createWebServer(opts: WebServerOptions = {}) {
 
   const scheduler = createProactiveScheduler({
     config: opts.proactive,
-    curiositySource: opts.curiositySource,
+    curiositySource: activeCuriositySource,
     incidentRecorder: opts.incidentRecorder,
     now: nowFn,
     random: opts.random,
@@ -140,6 +157,7 @@ export function createWebServer(opts: WebServerOptions = {}) {
       if (payload.trace.notebookDiff.updated) {
         lastNotebookDiff = payload.trace.notebookDiff;
         persistIfEnabled();
+        if (curiosityManager) void curiosityManager.refresh(false).then(() => broadcastSseStatus(scheduler.getStatus()));
       }
       eventBuffer.push(event);
       if (eventBuffer.length > MAX_SSE_BUFFER) {
@@ -149,6 +167,10 @@ export function createWebServer(opts: WebServerOptions = {}) {
       return event;
     },
   });
+
+  if (curiosityManager && (opts.autoStartScheduler ?? opts.proactive?.enabled !== false)) {
+    void curiosityManager.refresh(false).then(() => broadcastSseStatus(scheduler.getStatus()));
+  }
 
   const keepAliveTimer = setInterval(() => {
     const statusFrame = formatStatusFrame(scheduler.getStatus());
@@ -208,14 +230,22 @@ export function createWebServer(opts: WebServerOptions = {}) {
           lastTrace,
           lastNotebookDiff,
           lastProactive,
-          proactiveStatus: scheduler.getStatus(),
+          proactiveStatus: attachCuriosity(scheduler.getStatus()),
+          curiosityStatus: getCuriosityStatus(),
           model: modelName,
         });
         return;
       }
 
       if (method === 'GET' && urlPath === '/api/proactive/status') {
-        sendJson(res, 200, scheduler.getStatus());
+        sendJson(res, 200, attachCuriosity(scheduler.getStatus()));
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/curiosity/refresh') {
+        const curiosityStatus = curiosityManager ? await curiosityManager.refresh(true) : null;
+        broadcastSseStatus(scheduler.getStatus());
+        sendJson(res, 200, { curiosityStatus, status: attachCuriosity(scheduler.getStatus()) });
         return;
       }
 
@@ -287,13 +317,13 @@ export function createWebServer(opts: WebServerOptions = {}) {
           patch.quietHours = qPatch;
         }
         const status = scheduler.updateConfig(patch);
-        sendJson(res, 200, { status });
+        sendJson(res, 200, { status: attachCuriosity(status) });
         return;
       }
 
       if (method === 'POST' && urlPath === '/api/proactive/tick') {
         const outcome = await scheduler.tickOnce();
-        sendJson(res, 200, { outcome, status: scheduler.getStatus() });
+        sendJson(res, 200, { outcome, status: attachCuriosity(scheduler.getStatus()) });
         return;
       }
 
@@ -327,6 +357,7 @@ export function createWebServer(opts: WebServerOptions = {}) {
           if (result.trace.notebookDiff.updated) {
             lastNotebookDiff = result.trace.notebookDiff;
             persistIfEnabled();
+            if (curiosityManager) void curiosityManager.refresh(false).then(() => broadcastSseStatus(scheduler.getStatus()));
           }
           sendJson(res, 200, {
             reply: result.reply,
@@ -344,6 +375,7 @@ export function createWebServer(opts: WebServerOptions = {}) {
         const diff = await session.flushNotebook();
         lastNotebookDiff = diff;
         persistIfEnabled();
+        if (curiosityManager) void curiosityManager.refresh(false).then(() => broadcastSseStatus(scheduler.getStatus()));
         sendJson(res, 200, { diff, notebook: session.getNotebook() });
         return;
       }

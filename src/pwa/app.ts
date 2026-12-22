@@ -204,6 +204,10 @@ function renderProactivePanel(): void {
     `上次 [[SILENT]]：${status.lastTrigger?.silent ? '是' : '否'}${status.lastSilentAt ? `（${fmtTime(status.lastSilentAt)}）` : ''}`,
     `預計下次觸發：${fmtCountdown(status.nextTriggerEstimateAt)}`,
   ];
+  const curiosityStatus = proactive.getCuriosityStatus();
+  if (curiosityStatus) {
+    lines.push(`好奇心佇列：${curiosityStatus.queueSize} 則（下則來源：${curiosityStatus.nextSourceKind || '無'} · 冷卻主題：${curiosityStatus.coolingTopicsCount}）`);
+  }
   if (status.consecutiveFailures > 0) {
     lines.push(`退避自癒：連續失敗 ${status.consecutiveFailures} 次，退避 ${status.currentBackoffMs} ms`);
   }
@@ -297,6 +301,7 @@ async function handleSend(): Promise<void> {
     if (result.trace.notebookDiff.updated) {
       lastDiff = result.trace.notebookDiff;
       saveLastDiff(storage, lastDiff);
+      void proactive.refreshCuriosity(false);
     }
     saveHistory(storage, history);
     saveNotebook(storage, session.getNotebook());

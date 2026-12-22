@@ -14,9 +14,14 @@
 ### 明確 Non-Goals（v0.1 嚴禁實作）
 - 禁止 Live2D、立繪、動畫、表情狀態機。
 - 禁止語音（TTS / STT）、Android / Capacitor 原生打包、原生感測器（健康／睡眠／天氣／定位）。
-- 禁止聯網搜尋、Tool Calling、行事曆或前處理 sidecar LLM 呼叫。
+- 禁止在 **`src/core/` 前景對話路徑** 加入聯網搜尋、Tool Calling、行事曆或前處理 sidecar LLM 呼叫。
 - 禁止向量資料庫、Embedding、知識圖譜、遺忘曲線公式與多層權重分數引擎。
 - 禁止帳號登入、雲端 DB、多頁設定、日記、成就與微調資料匯出。
+
+### 外圍非同步模組邊界（v0.2+ 人類明確授權）
+- **`src/proactive/`**（`<= 4` 檔、單檔 `<= 250` 行、總行數 `<= 450` 行）：零 Token 第一層 Gate 與排程生命週期（Web SSE 與 PWA wall-clock 共用）。
+- **`src/curiosity/`**（`<= 4` 檔、單檔 `<= 250` 行、總行數 `<= 550` 行）：可插拔話題素材源與去重冷卻佇列。預設使用零網路依賴的**內生好奇心（Endogenous Producer）**；可選配白名單公開 RSS/Atom 資訊源（嚴格 timeout、HTML 清洗、失敗靜默降級回落內生源）。
+- **鐵律**：所有素材收集僅能於背景非同步執行並寫入佇列；**`src/core/` 前景主對話 `session.reply()` 永遠保持零外部聯網、零 tool schema、零阻塞前處理、單次主 LLM 呼叫**。
 
 ---
 

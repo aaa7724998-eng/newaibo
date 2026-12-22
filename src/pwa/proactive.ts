@@ -1,4 +1,7 @@
 import type { CompanionSession } from '../core/types.js';
+import { createCuriosityManager } from '../curiosity/manager.js';
+import { createStorageCuriosityStore } from '../curiosity/queue.js';
+import type { CuriosityManager, CuriosityStatusSnapshot } from '../curiosity/types.js';
 import { createProactiveScheduler } from '../proactive/scheduler.js';
 import type {
   CuriositySource,
@@ -74,6 +77,8 @@ export interface PwaProactiveController {
   stop(): void;
   tickOnce(): Promise<TickOutcome>;
   wakeAndCheck(): Promise<TickOutcome>;
+  refreshCuriosity(force?: boolean): Promise<CuriosityStatusSnapshot | null>;
+  getCuriosityStatus(): CuriosityStatusSnapshot | null;
   notifyUserActivity(at?: number): void;
   reset(at?: number): void;
   updateConfig(patch: ProactiveConfigPatch): ProactiveStateSnapshot;
@@ -93,6 +98,14 @@ export function createPwaProactiveController(
     lastProactive?.eventId ?? 0,
     ...opts.getHistory().map((t) => t.proactive?.eventId ?? 0),
   );
+
+  let curiosityManager: CuriosityManager | null = null;
+  const activeCuriosity: CuriositySource = opts.curiositySource ?? (curiosityManager = createCuriosityManager({
+    store: createStorageCuriosityStore(opts.storage),
+    getNotebook: () => opts.getSession().getNotebook(),
+    getTimeZone: () => persisted.quietHours.timeZone,
+    now: nowFn,
+  }));
 
   const persistStatus = (status: ProactiveStateSnapshot) => {
     saveProactiveStorage(opts.storage, {
@@ -124,7 +137,7 @@ export function createPwaProactiveController(
       lastTickAt: persisted.lastTickAt,
       lastSilentAt: persisted.lastSilentAt,
     },
-    curiositySource: opts.curiositySource,
+    curiositySource: activeCuriosity,
     incidentRecorder: opts.incidentRecorder,
     now: nowFn,
     random: opts.random,
@@ -152,7 +165,16 @@ export function createPwaProactiveController(
     },
   });
 
-  const wakeAndCheck = () => scheduler.tickOnce();
+  const refreshCuriosity = async (force = false) => {
+    if (!curiosityManager) return null;
+    const snap = await curiosityManager.refresh(force);
+    opts.onStatusChange?.(scheduler.getStatus());
+    return snap;
+  };
+  const wakeAndCheck = async () => {
+    if (curiosityManager) void refreshCuriosity(false);
+    return scheduler.tickOnce();
+  };
   const unsubs: Array<() => void> = [
     lifecycle.onVisibilityChange((visible) => {
       if (visible) void wakeAndCheck();
@@ -167,10 +189,15 @@ export function createPwaProactiveController(
   ];
 
   return {
-    start: () => scheduler.start(),
+    start: () => {
+      if (curiosityManager) void refreshCuriosity(false);
+      scheduler.start();
+    },
     stop: () => scheduler.stop(),
     tickOnce: () => scheduler.tickOnce(),
     wakeAndCheck,
+    refreshCuriosity,
+    getCuriosityStatus: () => (curiosityManager ? curiosityManager.getStatus(nowFn()) : null),
     notifyUserActivity: (at) => scheduler.notifyUserActivity(at),
     reset: (at) => {
       lastProactive = null;

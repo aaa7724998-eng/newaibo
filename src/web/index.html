@@ -358,6 +358,10 @@
         lines.push(`連續未讀：${status.unansweredStreak} / ${status.maxUnansweredStreak}`);
         lines.push(`上次 [[SILENT]]：${status.lastTrigger?.silent ? '是' : '否'}${status.lastSilentAt ? '（' + fmtTime(status.lastSilentAt) + '）' : ''}`);
         lines.push(`預計下次觸發：${fmtCountdown(status.nextTriggerEstimateAt)}`);
+        if (status.curiosityStatus) {
+          const c = status.curiosityStatus;
+          lines.push(`好奇心佇列：${c.queueSize} 則（下則來源：${c.nextSourceKind || '無'} · 冷卻主題：${c.coolingTopicsCount}）`);
+        }
         if (status.consecutiveFailures > 0) {
           lines.push(`退避自癒：連續失敗 ${status.consecutiveFailures} 次，退避 ${status.currentBackoffMs} ms`);
         }

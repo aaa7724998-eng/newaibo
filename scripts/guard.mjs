@@ -10,6 +10,9 @@ export const CORE_MAX_TOTAL_LINES = 1000;
 export const PROACTIVE_MAX_FILES = 4;
 export const PROACTIVE_MAX_LINES_PER_FILE = 250;
 export const PROACTIVE_MAX_TOTAL_LINES = 450;
+export const CURIOSITY_MAX_FILES = 4;
+export const CURIOSITY_MAX_LINES_PER_FILE = 250;
+export const CURIOSITY_MAX_TOTAL_LINES = 550;
 export const NOTEBOOK_MAX_CHARS = 450;
 export const SYSTEM_PROMPT_MAX_CHARS = 1200;
 export const REQUIRED_SCENARIO_COUNT = 6;
@@ -106,6 +109,20 @@ export function checkProactiveBudget(proactiveDir) {
     PROACTIVE_MAX_FILES,
     PROACTIVE_MAX_LINES_PER_FILE,
     PROACTIVE_MAX_TOTAL_LINES,
+  );
+}
+
+/**
+ * Checks src/curiosity/ file count, per-file line budget, and total line budget.
+ * @param {string} curiosityDir
+ */
+export function checkCuriosityBudget(curiosityDir) {
+  return checkDirBudget(
+    curiosityDir,
+    'src/curiosity',
+    CURIOSITY_MAX_FILES,
+    CURIOSITY_MAX_LINES_PER_FILE,
+    CURIOSITY_MAX_TOTAL_LINES,
   );
 }
 
@@ -256,6 +273,8 @@ export function runGuard(repoRoot) {
   errors.push(...core.errors);
   const proactive = checkProactiveBudget(path.join(repoRoot, 'src', 'proactive'));
   errors.push(...proactive.errors);
+  const curiosity = checkCuriosityBudget(path.join(repoRoot, 'src', 'curiosity'));
+  errors.push(...curiosity.errors);
 
   for (const filename of ['persona.ts', 'prompt.ts']) {
     const target = path.join(repoRoot, 'src', 'core', filename);
@@ -287,7 +306,7 @@ export function runGuard(repoRoot) {
     errors.push(...res.errors);
   }
 
-  return { ok: errors.length === 0, core, proactive, scenarios, evalLock, errors };
+  return { ok: errors.length === 0, core, proactive, curiosity, scenarios, evalLock, errors };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -303,6 +322,6 @@ if (isMain) {
   }
   const lockStatus = process.env.ALLOW_EVAL_EDIT === '1' ? 'override' : 'locked';
   console.log(
-    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; eval-lock: ${lockStatus}; secrets: clean.`,
+    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; curiosity: ${result.curiosity.fileCount}/${CURIOSITY_MAX_FILES} files, ${result.curiosity.totalLines}/${CURIOSITY_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; eval-lock: ${lockStatus}; secrets: clean.`,
   );
 }

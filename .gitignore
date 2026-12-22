@@ -5,6 +5,7 @@ dist-pages/
 .env.*
 !.env.example
 data/notebook.md
+data/curiosity.json
 eval/runs/
 eval/.last-pass.json
 eval/LATEST-REPORT.md
