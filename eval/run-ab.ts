@@ -12,7 +12,6 @@ import {
   aggregateDualPassJudgment,
   checkNotebookHealth,
   decidePromotion,
-  type AbVerdict,
   type GoldenScenario,
   type PassReceipt,
   type ScenarioBlindResult,
@@ -184,19 +183,6 @@ async function loadEngineFactoryFromDir(rootDir: string): Promise<CompanionEngin
   return mod.createCompanionEngine;
 }
 
-function saveRealRun(
-  hypothesis: string,
-  verdict: AbVerdict,
-  artifacts: Record<string, { baseline: ScenarioRunResult; candidate: ScenarioRunResult }>,
-): string {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const outDir = path.join(RUNS_DIR, stamp);
-  fs.mkdirSync(outDir, { recursive: true });
-  fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify({ hypothesis, verdict }, null, 2));
-  fs.writeFileSync(path.join(outDir, 'transcripts.json'), JSON.stringify(artifacts, null, 2));
-  return outDir;
-}
-
 async function runBaselineAudit(scenarios: GoldenScenario[]) {
   loadDotEnv(REPO_ROOT);
   const chatConfig = resolveRoleConfig('chat');
@@ -274,24 +260,41 @@ async function main() {
     const candidateFactory = await loadEngineFactoryFromDir(REPO_ROOT);
     const simUser = createLlmSimUserResponder(simUserConfig);
 
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const outDir = path.join(RUNS_DIR, stamp);
+    fs.mkdirSync(outDir, { recursive: true });
+
     const results: ScenarioBlindResult[] = [];
     const artifacts: Record<string, { baseline: ScenarioRunResult; candidate: ScenarioRunResult }> =
       {};
 
     for (const scenario of scenarios) {
+      const sStart = Date.now();
       console.log(`[eval:ab] Running ${scenario.id} (${scenario.turns} turns)...`);
-      const baseline = await runScenarioSession(scenario, baselineFactory, simUser, chatConfig);
-      const candidate = await runScenarioSession(scenario, candidateFactory, simUser, chatConfig);
+      const [baseline, candidate] = await Promise.all([
+        runScenarioSession(scenario, baselineFactory, simUser, chatConfig),
+        runScenarioSession(scenario, candidateFactory, simUser, chatConfig),
+      ]);
       artifacts[scenario.id] = { baseline, candidate };
       const judged = await judgeScenarioDualPass(scenario, baseline, candidate, judgeConfig);
       results.push(judged);
+      const elapsedSec = Math.round((Date.now() - sStart) / 1000);
       console.log(
-        `  -> winner=${judged.winner} candidateHF=${judged.candidateHardFails.length} notebookOk=${judged.notebookHealthOk}`,
+        `  -> winner=${judged.winner} candidateHF=${judged.candidateHardFails.length} notebookOk=${judged.notebookHealthOk} (${elapsedSec}s)`,
       );
+      fs.writeFileSync(
+        path.join(outDir, 'progress.json'),
+        JSON.stringify({ hypothesis: args.hypothesis, results }, null, 2),
+      );
+      fs.writeFileSync(path.join(outDir, 'transcripts.json'), JSON.stringify(artifacts, null, 2));
     }
 
     const verdict = decidePromotion(results);
-    const runDir = saveRealRun(args.hypothesis, verdict, artifacts);
+    fs.writeFileSync(
+      path.join(outDir, 'verdict.json'),
+      JSON.stringify({ hypothesis: args.hypothesis, verdict }, null, 2),
+    );
+    const runDir = outDir;
     console.log(`[eval:ab] VERDICT: ${verdict.verdict} (${verdict.reasons.join(' | ')})`);
     console.log(`[eval:ab] Saved run to ${path.relative(REPO_ROOT, runDir)}`);
 
