@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+data/notebook.md
+eval/runs/
+eval/.last-pass.json
+*.log
+.DS_Store

@@ -1,0 +1,23 @@
+{
+  "name": "newaibo",
+  "version": "0.1.0-phase0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "guard": "node scripts/guard.mjs",
+    "test": "vitest run",
+    "eval:ab": "tsx eval/run-ab.ts",
+    "eval:dry": "tsx eval/run-ab.ts --dry-run",
+    "verify": "npm run typecheck && npm run guard && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

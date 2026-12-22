@@ -1,0 +1,49 @@
+{
+  "eval-and-commit-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/pre-tool-guard.mjs",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/pre-tool-guard.mjs",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  },
+  "architecture-guard": {
+    "PostToolUse": [
+      {
+        "matcher": "write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/post-tool-guard.mjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "stop-verification-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/stop-gate.mjs",
+        "timeout": 20
+      }
+    ]
+  }
+}

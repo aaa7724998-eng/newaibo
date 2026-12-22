@@ -1,0 +1,63 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  CORE_MAX_FILES,
+  CORE_MAX_LINES_PER_FILE,
+  checkCoreBudget,
+  checkNegativePromptRules,
+  checkSecretsInText,
+} from '../scripts/guard.mjs';
+
+const tempDirs: string[] = [];
+
+function makeTempDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'newaibo-guard-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('guard checks', () => {
+  it('enforces src/core file count and per-file line budget', () => {
+    const dir = makeTempDir();
+    for (let i = 1; i <= CORE_MAX_FILES + 1; i += 1) {
+      fs.writeFileSync(path.join(dir, `mod${i}.ts`), 'export const x = 1;\n');
+    }
+    const countRes = checkCoreBudget(dir);
+    expect(countRes.ok).toBe(false);
+    expect(countRes.errors.some((e) => e.includes(`limit: ${CORE_MAX_FILES}`))).toBe(true);
+
+    const dir2 = makeTempDir();
+    fs.writeFileSync(
+      path.join(dir2, 'big.ts'),
+      Array(CORE_MAX_LINES_PER_FILE + 5)
+        .fill('export const a = 1;')
+        .join('\n'),
+    );
+    const lineRes = checkCoreBudget(dir2);
+    expect(lineRes.ok).toBe(false);
+    expect(lineRes.errors.some((e) => e.includes('big.ts'))).toBe(true);
+  });
+
+  it('flags banned negative meta-instructions in persona/prompt text', () => {
+    expect(checkNegativePromptRules('講話像熟人，有自己的喜好。', 'persona.ts').ok).toBe(true);
+    const bad = checkNegativePromptRules('記得不要說太客氣的話，也千萬別像客服', 'persona.ts');
+    expect(bad.ok).toBe(false);
+    expect(bad.errors.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('detects synthetic API key patterns without embedding real keys', () => {
+    const fakeGoogleKey = ['AI', 'za', 'FakeTestKeyValue1234567890'].join('');
+    const fakeOpenAiKey = ['s', 'k-', 'FakeTestKeyValue1234567890'].join('');
+    expect(checkSecretsInText('GEMINI_API_KEY=your-key-here', '.env.example').ok).toBe(true);
+    expect(checkSecretsInText(`KEY=${fakeGoogleKey}`, 'bad.ts').ok).toBe(false);
+    expect(checkSecretsInText(`KEY=${fakeOpenAiKey}`, 'bad.ts').ok).toBe(false);
+  });
+});

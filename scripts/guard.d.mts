@@ -1,0 +1,33 @@
+export const CORE_MAX_FILES: number;
+export const CORE_MAX_LINES_PER_FILE: number;
+export const CORE_MAX_TOTAL_LINES: number;
+export const NOTEBOOK_MAX_CHARS: number;
+export const SYSTEM_PROMPT_MAX_CHARS: number;
+export const REQUIRED_SCENARIO_COUNT: number;
+export const NEGATIVE_RULE_PATTERNS: string[];
+
+export interface GuardCheckResult {
+  ok: boolean;
+  errors: string[];
+}
+
+export interface CoreBudgetResult extends GuardCheckResult {
+  fileCount: number;
+  totalLines: number;
+  files: Array<{ name: string; lines: number }>;
+}
+
+export interface ScenarioCheckResult extends GuardCheckResult {
+  count: number;
+}
+
+export function checkCoreBudget(coreDir: string): CoreBudgetResult;
+export function checkNegativePromptRules(text: string, fileLabel?: string): GuardCheckResult;
+export function checkSecretsInText(text: string, fileLabel?: string): GuardCheckResult;
+export function checkScenarios(scenariosDir: string): ScenarioCheckResult;
+export function runGuard(repoRoot: string): {
+  ok: boolean;
+  core: CoreBudgetResult;
+  scenarios: ScenarioCheckResult;
+  errors: string[];
+};

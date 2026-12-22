@@ -1,0 +1,66 @@
+# AGENTS.md — `newaibo` 專案憲法
+
+本專案的核心承諾只有兩個：**自然記憶（像熟人印象，不像背資料庫）** 與 **說話自主性（台式日常熟人感，不像順從客服）**。任何改動都必須讓輸入與輸出保持透明、可驗收、且真的變好。
+
+---
+
+## 1. 北極星與 v0.1 Non-Goals
+
+### 唯一交付範圍（v0.1）
+- 極簡純 TypeScript 對話引擎（`src/core/`，Node 22，零重框架）。
+- CLI：`eval:ab`（6 情境多輪雙向盲測）、`eval:dry`（管線煙霧測試）、`guard`（憲法守衛）。
+- 極簡單頁 Web X-Ray 介面（Phase 1：左欄聊天、右欄可開關 Prompt／活筆記本 diff 透視）。
+
+### 明確 Non-Goals（v0.1 嚴禁實作）
+- 禁止 Live2D、立繪、動畫、表情狀態機。
+- 禁止語音（TTS / STT）、Android / Capacitor / PWA 打包、原生感測器（健康／睡眠／天氣／定位）。
+- 禁止聯網搜尋、Tool Calling、行事曆或前處理 sidecar LLM 呼叫。
+- 禁止向量資料庫、Embedding、知識圖譜、遺忘曲線公式與多層權重分數引擎。
+- 禁止帳號登入、雲端 DB、多頁設定、日記、成就與微調資料匯出。
+
+---
+
+## 2. 硬體積與 Prompt 紅線（由 `scripts/guard.mjs` 強制執行）
+
+| 項目 | 硬上限 |
+| :--- | :--- |
+| `src/core/` `.ts` 檔數（不含測試） | **`<= 6` 檔** |
+| `src/core/*.ts` 單檔行數 | **`<= 250` 行** |
+| `src/core/*.ts` 總行數 | **`<= 1,000` 行** |
+| 最終組裝 `system` Prompt 總字數（含活筆記本） | **`<= 1,200` 字** |
+| 活筆記本 `notebook.md` 字數 | **`<= 450` 字** |
+| 負面補丁禁令（`src/core/persona.ts`, `src/core/prompt.ts`） | **嚴禁堆疊** `不要說`、`別說`、`禁止說`、`不可說`、`絕對不能`、`切勿`、`切記不要`、`千萬別` 等負面規則詞；請改寫成正面狀態與個性描述。 |
+
+### 透明管線不變量
+- 回覆階段**永遠只有 1 次主 LLM 呼叫**（零前處理 sidecar、零 tool schema）。
+- `notebook.md` 採背景非同步精煉重寫（每滿 3 輪或對話結束），保留重寫前後 diff 供 `TurnTrace` 與 X-Ray 檢視。
+
+---
+
+## 3. 單一假說與防作弊紀律
+
+1. **單一假說（Single-Hypothesis Discipline）**：每輪實驗只針對 **1 個根因** 做最小改動，禁止同時混改多個檔案或把重構跟提示詞調優混在一起。
+2. **嚴禁改題作弊（Anti-Reward-Hacking Lock）**：以下檔案已由 `.agents/hooks.json` 鎖定，沒有人類明確授權（`ALLOW_EVAL_EDIT=1`）不得修改或刪除：
+   - `eval/scenarios/*`
+   - `eval/rubric.ts`
+   - `eval/judge.ts`
+   - `eval/sim-user.ts`
+3. **無盲測收據不得 commit**：一旦 `src/core/chat.ts` 存在，任何包含 `src/core/` 變更的 `git commit` 都必須附上對應當前 staged diff hash 的 `eval/.last-pass.json`，且 `verdict === "PROMOTE"`（淨勝 `>= 4/6`、敗場 `<= 1`、0 Hard Fail、情境 06 活筆記本健檢通過）。平手一律回滾。
+4. **雙重熔斷（Circuit Breaker）**：單次 `/goal` 最多跑 **5 輪**實驗；只要連續 **3 輪 `ROLLBACK`** 就立即停機、回復最後勝出版本、記錄失敗分析至 `eval/ledger.md`，等待人類拍板。
+
+---
+
+## 4. 秘密衛生（Public Repo 紅線）
+
+- 嚴禁將 `.env`、真實 API Key（`AIza...`、`sk-...`、`ghp_...`）、個人對話紀錄或備份匯出檔 commit 進 repo。
+- `scripts/guard.mjs` 與 `.agents/hooks/pre-tool-guard.mjs` 會攔截任何疑似金鑰字串。
+
+---
+
+## 5. 完成前必跑驗證
+
+```bash
+npm run verify
+```
+
+（依序執行 `tsc --noEmit`、`node scripts/guard.mjs`、`vitest run`。）

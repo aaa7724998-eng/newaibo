@@ -1,0 +1,230 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const CORE_MAX_FILES = 6;
+export const CORE_MAX_LINES_PER_FILE = 250;
+export const CORE_MAX_TOTAL_LINES = 1000;
+export const NOTEBOOK_MAX_CHARS = 450;
+export const SYSTEM_PROMPT_MAX_CHARS = 1200;
+export const REQUIRED_SCENARIO_COUNT = 6;
+
+export const NEGATIVE_RULE_PATTERNS = [
+  '不要說',
+  '別說',
+  '禁止說',
+  '不可說',
+  '絕對不能',
+  '切勿',
+  '切記不要',
+  '千萬別',
+];
+
+export const SECRET_PATTERNS = [
+  { name: 'Google API key', regex: /AIza[0-9A-Za-z_-]{20,}/g },
+  { name: 'OpenAI-style key', regex: /sk-[0-9A-Za-z]{20,}/g },
+  { name: 'GitHub PAT', regex: /ghp_[0-9A-Za-z]{20,}/g },
+];
+
+const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'runs']);
+
+function countLines(text) {
+  if (text.length === 0) return 0;
+  return text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').length;
+}
+
+/**
+ * Checks src/core/ file count, per-file line budget, and total line budget.
+ * @param {string} coreDir
+ */
+export function checkCoreBudget(coreDir) {
+  const errors = [];
+  if (!fs.existsSync(coreDir)) {
+    return { ok: true, fileCount: 0, totalLines: 0, files: [], errors };
+  }
+
+  const entries = fs.readdirSync(coreDir, { withFileTypes: true });
+  const tsFiles = entries
+    .filter((e) => e.isFile() && e.name.endsWith('.ts') && !e.name.endsWith('.test.ts'))
+    .map((e) => e.name)
+    .sort();
+
+  const files = [];
+  let totalLines = 0;
+
+  for (const name of tsFiles) {
+    const fullPath = path.join(coreDir, name);
+    const lines = countLines(fs.readFileSync(fullPath, 'utf8'));
+    totalLines += lines;
+    files.push({ name, lines });
+    if (lines > CORE_MAX_LINES_PER_FILE) {
+      errors.push(`src/core/${name} has ${lines} lines (limit: ${CORE_MAX_LINES_PER_FILE}).`);
+    }
+  }
+
+  if (tsFiles.length > CORE_MAX_FILES) {
+    errors.push(
+      `src/core/ has ${tsFiles.length} .ts files (limit: ${CORE_MAX_FILES}): ${tsFiles.join(', ')}.`,
+    );
+  }
+  if (totalLines > CORE_MAX_TOTAL_LINES) {
+    errors.push(`src/core/ total is ${totalLines} lines (limit: ${CORE_MAX_TOTAL_LINES}).`);
+  }
+
+  return { ok: errors.length === 0, fileCount: tsFiles.length, totalLines, files, errors };
+}
+
+/**
+ * Scans prompt/persona source text for banned negative meta-instruction phrases.
+ * @param {string} text
+ * @param {string} fileLabel
+ */
+export function checkNegativePromptRules(text, fileLabel = 'prompt') {
+  const errors = [];
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  lines.forEach((line, idx) => {
+    for (const phrase of NEGATIVE_RULE_PATTERNS) {
+      if (line.includes(phrase)) {
+        errors.push(
+          `${fileLabel}:${idx + 1} contains banned negative meta-rule "${phrase}". Rewrite as a positive persona trait.`,
+        );
+      }
+    }
+  });
+  return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Scans arbitrary text for accidental hardcoded API keys or tokens.
+ * @param {string} text
+ * @param {string} fileLabel
+ */
+export function checkSecretsInText(text, fileLabel = 'text') {
+  const errors = [];
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  lines.forEach((line, idx) => {
+    for (const { name, regex } of SECRET_PATTERNS) {
+      regex.lastIndex = 0;
+      if (regex.test(line)) {
+        errors.push(`${fileLabel}:${idx + 1} appears to contain a leaked ${name}.`);
+      }
+    }
+  });
+  return { ok: errors.length === 0, errors };
+}
+
+function walkRepoFiles(rootDir, out = []) {
+  for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    if (IGNORED_DIRS.has(entry.name)) continue;
+    const full = path.join(rootDir, entry.name);
+    if (entry.isDirectory()) {
+      walkRepoFiles(full, out);
+    } else if (entry.isFile()) {
+      if (entry.name === '.env' || (entry.name.startsWith('.env.') && entry.name !== '.env.example')) {
+        continue;
+      }
+      if (entry.name === '.last-pass.json') continue;
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+/**
+ * Checks all 6 golden scenario JSON files exist, parse cleanly, and fit notebook budget.
+ * @param {string} scenariosDir
+ */
+export function checkScenarios(scenariosDir) {
+  const errors = [];
+  if (!fs.existsSync(scenariosDir)) {
+    return { ok: false, count: 0, errors: ['Missing eval/scenarios directory.'] };
+  }
+
+  const jsonFiles = fs
+    .readdirSync(scenariosDir)
+    .filter((f) => f.endsWith('.json'))
+    .sort();
+
+  if (jsonFiles.length !== REQUIRED_SCENARIO_COUNT) {
+    errors.push(
+      `eval/scenarios has ${jsonFiles.length} JSON files (expected exactly ${REQUIRED_SCENARIO_COUNT}).`,
+    );
+  }
+
+  for (const file of jsonFiles) {
+    const full = path.join(scenariosDir, file);
+    try {
+      const data = JSON.parse(fs.readFileSync(full, 'utf8'));
+      if (typeof data.initialNotebook !== 'string') {
+        errors.push(`eval/scenarios/${file} missing string initialNotebook.`);
+      } else if (data.initialNotebook.length > NOTEBOOK_MAX_CHARS) {
+        errors.push(
+          `eval/scenarios/${file} initialNotebook is ${data.initialNotebook.length} chars (limit: ${NOTEBOOK_MAX_CHARS}).`,
+        );
+      }
+      if (typeof data.turns !== 'number' || data.turns < 4 || data.turns > 6) {
+        errors.push(`eval/scenarios/${file} turns must be 4..6 (got ${data.turns}).`);
+      }
+    } catch (err) {
+      errors.push(`eval/scenarios/${file} failed JSON parse: ${err.message}`);
+    }
+  }
+
+  return { ok: errors.length === 0, count: jsonFiles.length, errors };
+}
+
+/**
+ * Runs all architecture, prompt-hygiene, secret-leak, and scenario checks.
+ * @param {string} repoRoot
+ */
+export function runGuard(repoRoot) {
+  const errors = [];
+  const core = checkCoreBudget(path.join(repoRoot, 'src', 'core'));
+  errors.push(...core.errors);
+
+  for (const filename of ['persona.ts', 'prompt.ts']) {
+    const target = path.join(repoRoot, 'src', 'core', filename);
+    if (fs.existsSync(target)) {
+      const res = checkNegativePromptRules(
+        fs.readFileSync(target, 'utf8'),
+        `src/core/${filename}`,
+      );
+      errors.push(...res.errors);
+    }
+  }
+
+  const scenarios = checkScenarios(path.join(repoRoot, 'eval', 'scenarios'));
+  errors.push(...scenarios.errors);
+
+  for (const fullPath of walkRepoFiles(repoRoot)) {
+    const rel = path.relative(repoRoot, fullPath);
+    if (rel === 'scripts/guard.mjs' || rel === '.agents/hooks/pre-tool-guard.mjs') continue;
+    let content;
+    try {
+      content = fs.readFileSync(fullPath, 'utf8');
+    } catch {
+      continue;
+    }
+    const res = checkSecretsInText(content, rel);
+    errors.push(...res.errors);
+  }
+
+  return { ok: errors.length === 0, core, scenarios, errors };
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const result = runGuard(repoRoot);
+  if (!result.ok) {
+    console.error('[guard] FAIL');
+    for (const err of result.errors) {
+      console.error(`  - ${err}`);
+    }
+    process.exit(1);
+  }
+  console.log(
+    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; secrets: clean.`,
+  );
+}
