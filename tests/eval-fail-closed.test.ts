@@ -252,6 +252,70 @@ describe('openai-compat transparent retries & secret sanitizer', () => {
     expect(callCount).toBe(1);
   });
 
+  it('honors Google JSON retryDelay on RPM 429 and recovers', async () => {
+    let callCount = 0;
+    vi.stubGlobal('fetch', async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response(
+          JSON.stringify([{ error: { code: 429, details: [{ retryDelay: '0.01s' }] } }]),
+          { status: 429 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const res = await chatCompletionDetailed(
+      dummyJudgeConfig,
+      [{ role: 'user', content: 'test' }],
+      { maxRetries: 3, backoffBaseMs: 0, paceMs: 0 },
+    );
+    expect(callCount).toBe(2);
+    expect(res.retries).toHaveLength(1);
+    expect(res.retries[0].status).toBe(429);
+    expect(res.retries[0].backoffMs).toBeGreaterThanOrEqual(1000);
+  });
+
+  it('fails fast without retrying on daily RPD quota 429', async () => {
+    let callCount = 0;
+    vi.stubGlobal('fetch', async () => {
+      callCount += 1;
+      return new Response(
+        JSON.stringify([
+          {
+            error: {
+              code: 429,
+              message:
+                'Quota exceeded for metric: GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 9h21m0s.',
+              details: [{ retryDelay: '33660s' }],
+            },
+          },
+        ]),
+        { status: 429 },
+      );
+    });
+
+    let caught: unknown;
+    try {
+      await chatCompletionDetailed(dummyJudgeConfig, [{ role: 'user', content: 'test' }], {
+        maxRetries: 3,
+        backoffBaseMs: 0,
+        paceMs: 0,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(callCount).toBe(1);
+    expect(caught).toBeInstanceOf(LlmRequestError);
+    expect((caught as LlmRequestError).retryable).toBe(false);
+    expect((caught as LlmRequestError).httpStatus).toBe(429);
+  });
+
   it('redacts API keys and bearer tokens', () => {
     const fakeKey = ['AI', 'za', 'FakeSecretValue1234567890123'].join('');
     const clean = sanitizeSecrets(`Authorization: Bearer ${fakeKey} raw=${fakeKey}`);

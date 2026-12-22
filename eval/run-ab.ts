@@ -52,6 +52,7 @@ function parseArgs(argv: string[]) {
     auditBaseline: false,
     noWrite: false,
     strictBreaker: false,
+    sequential: process.env.EVAL_SEQUENTIAL === '1',
     baselineRef: 'HEAD',
     hypothesis: 'unspecified',
     runsDir: RUNS_DIR,
@@ -64,6 +65,7 @@ function parseArgs(argv: string[]) {
     else if (a === '--audit-baseline') args.auditBaseline = true;
     else if (a === '--no-write') args.noWrite = true;
     else if (a === '--strict-breaker') args.strictBreaker = true;
+    else if (a === '--sequential') args.sequential = true;
     else if (a === '--baseline-ref' && argv[i + 1]) args.baselineRef = argv[++i];
     else if (a === '--hypothesis' && argv[i + 1]) args.hypothesis = argv[++i];
     else if (a === '--runs-dir' && argv[i + 1]) args.runsDir = path.resolve(argv[++i]);
@@ -302,6 +304,7 @@ export interface ExecuteAbRunOptions {
   latestReportDir?: string;
   scenarioTimeoutMs?: number;
   interScenarioCooldownMs?: number;
+  sequential?: boolean;
   models?: RunModelsMeta;
   runId?: string;
 }
@@ -318,9 +321,10 @@ export interface ExecuteAbRunResult {
 export async function executeAbRun(opts: ExecuteAbRunOptions): Promise<ExecuteAbRunResult> {
   const judgeFn = opts.judgeFn ?? judgeScenarioDualPass;
   const scenarioTimeoutMs =
-    opts.scenarioTimeoutMs ?? Number(process.env.EVAL_SCENARIO_TIMEOUT_MS ?? '240000');
+    opts.scenarioTimeoutMs ?? Number(process.env.EVAL_SCENARIO_TIMEOUT_MS ?? '360000');
   const interScenarioCooldownMs =
     opts.interScenarioCooldownMs ?? Number(process.env.EVAL_COOLDOWN_MS ?? '1000');
+  const sequential = opts.sequential ?? process.env.EVAL_SEQUENTIAL === '1';
 
   const nowIso = new Date().toISOString();
   const runId = opts.runId ?? nowIso.replace(/[:.]/g, '-');
@@ -338,14 +342,32 @@ export async function executeAbRun(opts: ExecuteAbRunOptions): Promise<ExecuteAb
     console.log(`[eval:ab] Running ${scenario.id} (${scenario.turns} turns)...`);
 
     try {
-      const [baseline, candidate] = await withTimeout(
-        Promise.all([
+      let baseline: ScenarioRunResult;
+      let candidate: ScenarioRunResult;
+      if (sequential) {
+        baseline = await withTimeout(
           runScenarioSession(scenario, opts.baselineFactory, opts.simUser, opts.chatConfig),
+          scenarioTimeoutMs,
+          `${scenario.id}:baseline`,
+        );
+        if (interScenarioCooldownMs > 0) {
+          await new Promise((r) => setTimeout(r, interScenarioCooldownMs));
+        }
+        candidate = await withTimeout(
           runScenarioSession(scenario, opts.candidateFactory, opts.simUser, opts.chatConfig),
-        ]),
-        scenarioTimeoutMs,
-        `${scenario.id}:session`,
-      );
+          scenarioTimeoutMs,
+          `${scenario.id}:candidate`,
+        );
+      } else {
+        [baseline, candidate] = await withTimeout(
+          Promise.all([
+            runScenarioSession(scenario, opts.baselineFactory, opts.simUser, opts.chatConfig),
+            runScenarioSession(scenario, opts.candidateFactory, opts.simUser, opts.chatConfig),
+          ]),
+          scenarioTimeoutMs,
+          `${scenario.id}:session`,
+        );
+      }
       artifacts[scenario.id] = { baseline, candidate };
 
       if (interScenarioCooldownMs > 0) {
@@ -581,6 +603,7 @@ async function main() {
       incidentsDir: args.incidentsDir,
       receiptPath: RECEIPT_PATH,
       latestReportDir: LATEST_REPORT_DIR,
+      sequential: args.sequential,
       models: {
         chat: chatConfig.model,
         simUser: simUserConfig.model,

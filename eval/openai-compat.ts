@@ -160,7 +160,31 @@ function parseRetryAfterMs(headerVal: string | null): number | null {
   if (!headerVal) return null;
   const secs = Number(headerVal);
   if (Number.isFinite(secs) && secs >= 0) {
-    return Math.min(secs * 1000, 30_000);
+    return Math.min(secs * 1000, 65_000);
+  }
+  return null;
+}
+
+const DAILY_QUOTA_RE = /RequestsPerDay|per day limit exceeded|Please retry in \d+h/i;
+
+export function parseRetryDelayFromBody(
+  body: string,
+): { delayMs: number; isDailyQuota: boolean } | null {
+  const isDailyText = DAILY_QUOTA_RE.test(body);
+  const jsonMatch = body.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/);
+  const textMatch = body.match(/Please retry in (\d+(?:\.\d+)?)s/i);
+  const rawSecs = jsonMatch?.[1] ?? textMatch?.[1];
+  const secs = rawSecs !== undefined ? Number(rawSecs) : Number.NaN;
+
+  if (isDailyText || (Number.isFinite(secs) && secs > 65)) {
+    const delayMs = Number.isFinite(secs) ? Math.ceil(secs * 1000) : 0;
+    return { delayMs, isDailyQuota: true };
+  }
+  if (Number.isFinite(secs) && secs >= 0) {
+    return {
+      delayMs: Math.min(Math.ceil(secs * 1000) + 1000, 65_000),
+      isDailyQuota: false,
+    };
   }
   return null;
 }
@@ -228,12 +252,15 @@ export async function chatCompletionDetailed(
       });
 
       if (!res.ok) {
-        const retryable = res.status === 429 || res.status >= 500;
         const body = sanitizeSecrets(await res.text());
+        const bodyDelay = res.status === 429 ? parseRetryDelayFromBody(body) : null;
+        const retryable =
+          res.status >= 500 || (res.status === 429 && bodyDelay?.isDailyQuota !== true);
         const elapsedMs = Date.now() - attemptStart;
         if (retryable && attempt < maxRetries) {
           const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'));
-          const backoffMs = retryAfter ?? Math.min(backoffBaseMs * 2 ** attempt, 30_000);
+          const backoffMs =
+            retryAfter ?? bodyDelay?.delayMs ?? Math.min(backoffBaseMs * 2 ** attempt, 65_000);
           retries.push({
             attempt: attempt + 1,
             status: res.status,
