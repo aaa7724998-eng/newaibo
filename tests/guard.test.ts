@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import {
   PROACTIVE_MAX_LINES_PER_FILE,
   PROACTIVE_MAX_TOTAL_LINES,
   checkCoreBudget,
+  checkLockedEvalFiles,
   checkNegativePromptRules,
   checkProactiveBudget,
   checkSecretsInText,
@@ -97,5 +99,21 @@ describe('guard checks', () => {
     expect(checkSecretsInText('GEMINI_API_KEY=your-key-here', '.env.example').ok).toBe(true);
     expect(checkSecretsInText(`KEY=${fakeGoogleKey}`, 'bad.ts').ok).toBe(false);
     expect(checkSecretsInText(`KEY=${fakeOpenAiKey}`, 'bad.ts').ok).toBe(false);
+  });
+
+  it('flags modified locked eval files unless ALLOW_EVAL_EDIT=1', () => {
+    const dir = makeTempDir();
+    fs.mkdirSync(path.join(dir, 'eval'), { recursive: true });
+    const rubric = path.join(dir, 'eval', 'rubric.ts');
+    fs.writeFileSync(rubric, 'export const v = 1;\n');
+    execSync('git init && git config user.email t@t.com && git config user.name t && git add . && git commit -m init', {
+      cwd: dir,
+      stdio: 'ignore',
+    });
+
+    expect(checkLockedEvalFiles(dir, {}).ok).toBe(true);
+    fs.writeFileSync(rubric, 'export const v = 2;\n');
+    expect(checkLockedEvalFiles(dir, {}).ok).toBe(false);
+    expect(checkLockedEvalFiles(dir, { ALLOW_EVAL_EDIT: '1' }).ok).toBe(true);
   });
 });

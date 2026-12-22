@@ -118,6 +118,101 @@ describe('promotion gate', () => {
     expect(verdict.scenario06NotebookOk).toBe(false);
     expect(verdict.candidateHardFails).toBeGreaterThanOrEqual(1);
   });
+
+  it('returns INVALID_RUN when scenario 06 is missing (fail-closed default)', () => {
+    const verdict = decidePromotion([
+      makeWin('01-a'),
+      makeWin('02-b'),
+      makeWin('03-c'),
+      makeWin('04-d'),
+      makeWin('05-e'),
+    ]);
+    expect(verdict.verdict).toBe('INVALID_RUN');
+    expect(verdict.scenario06NotebookOk).toBe(false);
+    expect(verdict.missingScenarioIds).toContain('06-*');
+    expect(verdict.completedScenarioCount).toBe(5);
+    expect(verdict.expectedScenarioCount).toBe(6);
+  });
+
+  it('returns INVALID_RUN on duplicate scenario ID or expectedScenarioIds mismatch', () => {
+    const dup = decidePromotion([
+      makeWin('01-a'),
+      makeWin('01-a'),
+      makeWin('02-b'),
+      makeWin('03-c'),
+      makeWin('04-d'),
+      makeWin('06-live-memory-evolution'),
+    ]);
+    expect(dup.verdict).toBe('INVALID_RUN');
+    expect(dup.duplicateScenarioIds).toEqual(['01-a']);
+    expect(dup.missingScenarioIds).toContain('05-*');
+
+    const mismatch = decidePromotion(
+      [
+        makeWin('01-a'),
+        makeWin('02-b'),
+        makeWin('03-c'),
+        makeWin('04-d'),
+        makeWin('05-e'),
+        makeWin('06-live-memory-evolution'),
+      ],
+      {
+        expectedScenarioIds: [
+          '01-anti-sycophancy',
+          '02-subtle-memory',
+          '03-memory-restraint',
+          '04-low-energy-agency',
+          '05-stance-pushback',
+          '06-live-memory-evolution',
+        ],
+      },
+    );
+    expect(mismatch.verdict).toBe('INVALID_RUN');
+    expect(mismatch.missingScenarioIds).toContain('01-anti-sycophancy');
+  });
+
+  it('returns INVALID_RUN whenever any infra error is recorded', () => {
+    const verdict = decidePromotion(
+      [
+        makeWin('01-a'),
+        makeWin('02-b'),
+        makeWin('03-c'),
+        makeWin('04-d'),
+        makeWin('05-e'),
+        makeWin('06-live-memory-evolution'),
+      ],
+      {
+        errors: [
+          {
+            scenarioId: '06-live-memory-evolution',
+            stage: 'judge_pass1',
+            code: 'JUDGE_TRUNCATED',
+            message: 'truncated',
+            retries: [],
+            timestamp: new Date().toISOString(),
+          },
+        ],
+      },
+    );
+    expect(verdict.verdict).toBe('INVALID_RUN');
+    expect(verdict.infraErrors).toHaveLength(1);
+    expect(verdict.reasons.some((r) => r.includes('INVALID_RUN'))).toBe(true);
+  });
+
+  it('records positionConsistency and rejects invalid raw winner strings', () => {
+    const consistent = aggregateDualPassJudgment('01-a', pass('B'), pass('A'));
+    expect(consistent.positionConsistency).toBe('consistent');
+    expect(consistent.pass1WinnerMapped).toBe('candidate');
+    expect(consistent.pass2WinnerMapped).toBe('candidate');
+
+    const biased = aggregateDualPassJudgment('02-b', pass('A'), pass('A'));
+    expect(biased.positionConsistency).toBe('position_bias');
+    expect(biased.pass1WinnerMapped).toBe('baseline');
+    expect(biased.pass2WinnerMapped).toBe('candidate');
+
+    const badPass = { ...pass('A'), winner: 'INVALID' as 'A' };
+    expect(() => aggregateDualPassJudgment('03-c', badPass, pass('A'))).toThrow(/Invalid raw judge winner/);
+  });
 });
 
 describe('checkNotebookHealth', () => {

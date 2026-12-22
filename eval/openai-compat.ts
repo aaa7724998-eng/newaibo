@@ -68,10 +68,92 @@ export function resolveRoleConfig(role: EvalRole): LlmRoleConfig {
   };
 }
 
+export interface RetryAttemptRecord {
+  attempt: number;
+  status?: number;
+  reason: string;
+  backoffMs: number;
+  elapsedMs: number;
+}
+
+export interface ChatCompletionOptions {
+  timeoutMs?: number;
+  maxRetries?: number;
+  maxTokens?: number;
+  responseFormat?: { type: 'json_object' | 'text' };
+  paceMs?: number;
+  backoffBaseMs?: number;
+}
+
+export interface ChatCompletionDetail {
+  content: string;
+  finishReason: string | null;
+  httpStatus: number;
+  latencyMs: number;
+  retries: RetryAttemptRecord[];
+  usage?: {
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+  };
+  model: string;
+}
+
+export class LlmRequestError extends Error {
+  readonly retryable: boolean;
+  readonly httpStatus?: number;
+  readonly retries: RetryAttemptRecord[];
+  readonly rawBody?: string;
+  readonly elapsedMs: number;
+
+  constructor(
+    message: string,
+    opts: {
+      retryable: boolean;
+      httpStatus?: number;
+      retries: RetryAttemptRecord[];
+      rawBody?: string;
+      elapsedMs: number;
+    },
+  ) {
+    super(message);
+    this.name = 'LlmRequestError';
+    this.retryable = opts.retryable;
+    this.httpStatus = opts.httpStatus;
+    this.retries = opts.retries;
+    this.rawBody = opts.rawBody;
+    this.elapsedMs = opts.elapsedMs;
+  }
+}
+
 interface ChatCompletionResponse {
   choices?: Array<{
+    finish_reason?: string | null;
     message?: { content?: string | null };
   }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
+}
+
+const SECRET_REDACTION_PATTERNS: RegExp[] = [
+  /AIza[0-9A-Za-z_-]{20,}/g,
+  /sk-[0-9A-Za-z]{20,}/g,
+  /ghp_[0-9A-Za-z]{20,}/g,
+  /Bearer\s+\S+/gi,
+];
+
+export function sanitizeSecrets(text: string): string {
+  let out = text;
+  for (const regex of SECRET_REDACTION_PATTERNS) {
+    regex.lastIndex = 0;
+    out = out.replace(regex, (match) =>
+      match.toLowerCase().startsWith('bearer ') ? 'Bearer [REDACTED]' : '[REDACTED]',
+    );
+  }
+  return out;
 }
 
 function parseRetryAfterMs(headerVal: string | null): number | null {
@@ -83,21 +165,40 @@ function parseRetryAfterMs(headerVal: string | null): number | null {
   return null;
 }
 
-export async function chatCompletion(
+let paceQueue: Promise<void> = Promise.resolve();
+let nextAllowedAt = 0;
+
+function waitForPaceSlot(paceMs: number): Promise<void> {
+  if (paceMs <= 0) return Promise.resolve();
+  const task = paceQueue.then(async () => {
+    const waitMs = Math.max(0, nextAllowedAt - Date.now());
+    if (waitMs > 0) {
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    nextAllowedAt = Date.now() + paceMs;
+  });
+  paceQueue = task.catch(() => {});
+  return task;
+}
+
+export async function chatCompletionDetailed(
   config: LlmRoleConfig,
   messages: LlmMessage[],
-  opts: { timeoutMs?: number; maxRetries?: number } = {},
-): Promise<string> {
+  opts: ChatCompletionOptions = {},
+): Promise<ChatCompletionDetail> {
   const timeoutMs = opts.timeoutMs ?? 60_000;
-  const maxRetries = opts.maxRetries ?? 5;
-  const paceMs = Number(process.env.EVAL_PACE_MS ?? '300');
+  const maxRetries = Math.min(Math.max(0, opts.maxRetries ?? 3), 3);
+  const paceMs = opts.paceMs ?? Number(process.env.EVAL_PACE_MS ?? '600');
+  const backoffBaseMs = opts.backoffBaseMs ?? 2000;
   const url = `${config.baseUrl}/chat/completions`;
 
+  const startedAt = Date.now();
+  const retries: RetryAttemptRecord[] = [];
   let lastError: unknown;
+
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    if (paceMs > 0) {
-      await new Promise((r) => setTimeout(r, paceMs));
-    }
+    await waitForPaceSlot(paceMs);
+    const attemptStart = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -109,6 +210,12 @@ export async function chatCompletion(
       if (config.reasoningEffort) {
         payload.reasoning_effort = config.reasoningEffort;
       }
+      if (opts.maxTokens !== undefined) {
+        payload.max_tokens = opts.maxTokens;
+      }
+      if (opts.responseFormat) {
+        payload.response_format = opts.responseFormat;
+      }
 
       const res = await fetch(url, {
         method: 'POST',
@@ -119,35 +226,117 @@ export async function chatCompletion(
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
+
       if (!res.ok) {
         const retryable = res.status === 429 || res.status >= 500;
-        const body = await res.text();
+        const body = sanitizeSecrets(await res.text());
+        const elapsedMs = Date.now() - attemptStart;
         if (retryable && attempt < maxRetries) {
           const retryAfter = parseRetryAfterMs(res.headers.get('retry-after'));
-          const backoff = retryAfter ?? Math.min(2000 * 2 ** attempt, 30_000);
-          await new Promise((r) => setTimeout(r, backoff));
+          const backoffMs = retryAfter ?? Math.min(backoffBaseMs * 2 ** attempt, 30_000);
+          retries.push({
+            attempt: attempt + 1,
+            status: res.status,
+            reason: `HTTP ${res.status}`,
+            backoffMs,
+            elapsedMs,
+          });
+          await new Promise((r) => setTimeout(r, backoffMs));
           continue;
         }
-        throw new Error(`LLM request failed (${res.status}): ${body.slice(0, 300)}`);
+        throw new LlmRequestError(
+          `LLM request failed (${res.status}): ${body.slice(0, 300)}`,
+          {
+            retryable,
+            httpStatus: res.status,
+            retries,
+            rawBody: body.slice(0, 500),
+            elapsedMs: Date.now() - startedAt,
+          },
+        );
       }
+
       const data = (await res.json()) as ChatCompletionResponse;
-      const content = data.choices?.[0]?.message?.content;
+      const choice = data.choices?.[0];
+      const finishReason = choice?.finish_reason ?? null;
+      const content = choice?.message?.content;
       if (typeof content !== 'string' || content.trim().length === 0) {
-        throw new Error('LLM returned empty content.');
+        throw new LlmRequestError('LLM returned empty content.', {
+          retryable: true,
+          httpStatus: res.status,
+          retries,
+          elapsedMs: Date.now() - startedAt,
+        });
       }
-      return content.trim();
+
+      const usage = data.usage
+        ? {
+            promptTokens: data.usage.prompt_tokens,
+            completionTokens: data.usage.completion_tokens,
+            totalTokens: data.usage.total_tokens,
+          }
+        : undefined;
+
+      return {
+        content: content.trim(),
+        finishReason,
+        httpStatus: res.status,
+        latencyMs: Date.now() - startedAt,
+        retries,
+        usage,
+        model: config.model,
+      };
     } catch (err) {
+      if (err instanceof LlmRequestError && !err.retryable) {
+        throw err;
+      }
       lastError = err;
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      const elapsedMs = Date.now() - attemptStart;
       if (attempt < maxRetries) {
-        const backoff = Math.min(2000 * 2 ** attempt, 30_000);
-        await new Promise((r) => setTimeout(r, backoff));
+        const backoffMs = Math.min(backoffBaseMs * 2 ** attempt, 30_000);
+        const msg = isAbort
+          ? 'timeout'
+          : sanitizeSecrets(err instanceof Error ? err.message : String(err)).slice(0, 120);
+        retries.push({
+          attempt: attempt + 1,
+          status: err instanceof LlmRequestError ? err.httpStatus : undefined,
+          reason: msg,
+          backoffMs,
+          elapsedMs,
+        });
+        await new Promise((r) => setTimeout(r, backoffMs));
         continue;
       }
     } finally {
       clearTimeout(timer);
     }
   }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+
+  if (lastError instanceof LlmRequestError) {
+    throw new LlmRequestError(sanitizeSecrets(lastError.message), {
+      retryable: lastError.retryable,
+      httpStatus: lastError.httpStatus,
+      retries,
+      rawBody: lastError.rawBody,
+      elapsedMs: Date.now() - startedAt,
+    });
+  }
+  const msg = sanitizeSecrets(lastError instanceof Error ? lastError.message : String(lastError));
+  throw new LlmRequestError(msg, {
+    retryable: true,
+    retries,
+    elapsedMs: Date.now() - startedAt,
+  });
+}
+
+export async function chatCompletion(
+  config: LlmRoleConfig,
+  messages: LlmMessage[],
+  opts: ChatCompletionOptions = {},
+): Promise<string> {
+  const detail = await chatCompletionDetailed(config, messages, opts);
+  return detail.content;
 }
 
 export function extractJsonObject<T>(raw: string): T {

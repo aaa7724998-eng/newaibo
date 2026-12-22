@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,12 @@ export const PROACTIVE_MAX_TOTAL_LINES = 450;
 export const NOTEBOOK_MAX_CHARS = 450;
 export const SYSTEM_PROMPT_MAX_CHARS = 1200;
 export const REQUIRED_SCENARIO_COUNT = 6;
+export const LOCKED_EVAL_PATHS = [
+  'eval/scenarios',
+  'eval/rubric.ts',
+  'eval/judge.ts',
+  'eval/sim-user.ts',
+];
 
 export const NEGATIVE_RULE_PATTERNS = [
   '不要說',
@@ -202,7 +209,45 @@ export function checkScenarios(scenariosDir) {
 }
 
 /**
- * Runs all architecture, prompt-hygiene, secret-leak, and scenario checks.
+ * Verifies locked eval files are not modified/deleted without ALLOW_EVAL_EDIT=1.
+ * @param {string} repoRoot
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function checkLockedEvalFiles(repoRoot, env = process.env) {
+  if (env.ALLOW_EVAL_EDIT === '1') {
+    return { ok: true, errors: [] };
+  }
+  if (!fs.existsSync(path.join(repoRoot, '.git'))) {
+    return { ok: true, errors: [] };
+  }
+  try {
+    const out = execSync(
+      `git status --porcelain -- ${LOCKED_EVAL_PATHS.join(' ')}`,
+      {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    ).trim();
+    const modifiedTracked = out
+      .split(/\r?\n/)
+      .filter((line) => line.trim() && !line.startsWith('??'));
+    if (modifiedTracked.length > 0) {
+      return {
+        ok: false,
+        errors: [
+          `Locked eval file(s) modified without ALLOW_EVAL_EDIT=1: ${modifiedTracked.join('; ')}`,
+        ],
+      };
+    }
+    return { ok: true, errors: [] };
+  } catch {
+    return { ok: true, errors: [] };
+  }
+}
+
+/**
+ * Runs all architecture, prompt-hygiene, secret-leak, scenario, and eval-lock checks.
  * @param {string} repoRoot
  */
 export function runGuard(repoRoot) {
@@ -226,6 +271,9 @@ export function runGuard(repoRoot) {
   const scenarios = checkScenarios(path.join(repoRoot, 'eval', 'scenarios'));
   errors.push(...scenarios.errors);
 
+  const evalLock = checkLockedEvalFiles(repoRoot);
+  errors.push(...evalLock.errors);
+
   for (const fullPath of walkRepoFiles(repoRoot)) {
     const rel = path.relative(repoRoot, fullPath);
     if (rel === 'scripts/guard.mjs' || rel === '.agents/hooks/pre-tool-guard.mjs') continue;
@@ -239,7 +287,7 @@ export function runGuard(repoRoot) {
     errors.push(...res.errors);
   }
 
-  return { ok: errors.length === 0, core, proactive, scenarios, errors };
+  return { ok: errors.length === 0, core, proactive, scenarios, evalLock, errors };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -253,7 +301,8 @@ if (isMain) {
     }
     process.exit(1);
   }
+  const lockStatus = process.env.ALLOW_EVAL_EDIT === '1' ? 'override' : 'locked';
   console.log(
-    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; secrets: clean.`,
+    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; eval-lock: ${lockStatus}; secrets: clean.`,
   );
 }

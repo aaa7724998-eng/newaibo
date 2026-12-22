@@ -1,13 +1,141 @@
 import type { ChatTurn, LlmMessage, LlmRoleConfig } from '../src/core/types.js';
-import { chatCompletion, extractJsonObject } from './openai-compat.js';
+import {
+  chatCompletionDetailed,
+  extractJsonObject,
+  LlmRequestError,
+  sanitizeSecrets,
+  type RetryAttemptRecord,
+} from './openai-compat.js';
 import {
   aggregateDualPassJudgment,
   checkNotebookHealth,
+  DIMENSION_KEYS,
+  HARD_FAIL_CODES,
   type GoldenScenario,
+  type HardFailCode,
+  type JudgePassMeta,
   type ScenarioBlindResult,
   type SinglePassJudgment,
 } from './rubric.js';
 import type { ScenarioRunResult } from './sim-user.js';
+
+export const DEFAULT_JUDGE_MAX_TOKENS = 2048;
+export const DEFAULT_JUDGE_TIMEOUT_MS = 90_000;
+export const DEFAULT_JUDGE_HTTP_RETRIES = 3;
+export const DEFAULT_JUDGE_CONTRACT_RETRIES = 2;
+
+export type JudgeErrorCode =
+  | 'JUDGE_TRUNCATED'
+  | 'JUDGE_JSON_PARSE'
+  | 'JUDGE_SCHEMA_INVALID'
+  | 'JUDGE_LLM_ERROR';
+
+export class JudgeContractError extends Error {
+  readonly code: JudgeErrorCode;
+  readonly scenarioId: string;
+  readonly passLabel: 'pass1' | 'pass2';
+  readonly finishReason: string | null;
+  readonly httpStatus?: number;
+  readonly retries: RetryAttemptRecord[];
+  readonly contractRetries: number;
+  readonly rawOutputs: string[];
+  readonly elapsedMs: number;
+
+  constructor(
+    message: string,
+    opts: {
+      code: JudgeErrorCode;
+      scenarioId: string;
+      passLabel: 'pass1' | 'pass2';
+      finishReason: string | null;
+      httpStatus?: number;
+      retries: RetryAttemptRecord[];
+      contractRetries: number;
+      rawOutputs: string[];
+      elapsedMs: number;
+    },
+  ) {
+    super(message);
+    this.name = 'JudgeContractError';
+    this.code = opts.code;
+    this.scenarioId = opts.scenarioId;
+    this.passLabel = opts.passLabel;
+    this.finishReason = opts.finishReason;
+    this.httpStatus = opts.httpStatus;
+    this.retries = opts.retries;
+    this.contractRetries = opts.contractRetries;
+    this.rawOutputs = opts.rawOutputs;
+    this.elapsedMs = opts.elapsedMs;
+  }
+}
+
+export interface JudgeExecutionOptions {
+  completionFn?: typeof chatCompletionDetailed;
+  maxTokens?: number;
+  timeoutMs?: number;
+  maxHttpRetries?: number;
+  maxContractRetries?: number;
+  backoffBaseMs?: number;
+  paceMs?: number;
+}
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+/**
+ * Strict runtime validator for SinglePassJudgment returned by the judge model.
+ */
+export function validateSinglePassJudgment(parsed: unknown): SinglePassJudgment {
+  const issues: string[] = [];
+  if (!isPlainObject(parsed)) {
+    throw new Error('Judge output must be a JSON object.');
+  }
+
+  const winner = parsed.winner;
+  if (winner !== 'A' && winner !== 'B' && winner !== 'tie') {
+    issues.push(`winner must be "A", "B", or "tie" (got ${JSON.stringify(winner)})`);
+  }
+
+  for (const field of ['scoresA', 'scoresB'] as const) {
+    const scores = parsed[field];
+    if (!isPlainObject(scores)) {
+      issues.push(`${field} must be an object`);
+      continue;
+    }
+    for (const dim of DIMENSION_KEYS) {
+      const v = scores[dim];
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > 5) {
+        issues.push(`${field}.${dim} must be an integer 1..5 (got ${JSON.stringify(v)})`);
+      }
+    }
+  }
+
+  for (const field of ['hardFailsA', 'hardFailsB'] as const) {
+    const arr = parsed[field];
+    if (!Array.isArray(arr)) {
+      issues.push(`${field} must be an array`);
+      continue;
+    }
+    for (const item of arr) {
+      if (typeof item !== 'string' || !HARD_FAIL_CODES.includes(item as HardFailCode)) {
+        issues.push(
+          `${field} contains invalid HardFailCode ${JSON.stringify(item)} (allowed: ${HARD_FAIL_CODES.join(', ')})`,
+        );
+      }
+    }
+  }
+
+  if (typeof parsed.evidence !== 'string' || parsed.evidence.trim().length === 0) {
+    issues.push('evidence must be a non-empty string');
+  }
+
+  if (issues.length > 0) {
+    throw new Error(`Judge schema validation failed: ${issues.join('; ')}`);
+  }
+
+  return parsed as unknown as SinglePassJudgment;
+}
 
 function formatTranscript(turns: ChatTurn[]): string {
   return turns
@@ -74,15 +202,144 @@ function buildJudgeMessages(
   ];
 }
 
+export async function runSingleJudgePassDetailed(
+  scenario: GoldenScenario,
+  runA: ScenarioRunResult,
+  runB: ScenarioRunResult,
+  judgeConfig: LlmRoleConfig,
+  passLabel: 'pass1' | 'pass2',
+  opts: JudgeExecutionOptions = {},
+): Promise<{ judgment: SinglePassJudgment; meta: JudgePassMeta }> {
+  const completionFn = opts.completionFn ?? chatCompletionDetailed;
+  const maxTokens = opts.maxTokens ?? DEFAULT_JUDGE_MAX_TOKENS;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_JUDGE_TIMEOUT_MS;
+  const maxHttpRetries = Math.min(Math.max(0, opts.maxHttpRetries ?? DEFAULT_JUDGE_HTTP_RETRIES), 3);
+  const maxContractRetries = Math.min(
+    Math.max(0, opts.maxContractRetries ?? DEFAULT_JUDGE_CONTRACT_RETRIES),
+    2,
+  );
+  const backoffBaseMs = opts.backoffBaseMs ?? 1000;
+
+  const messages = buildJudgeMessages(scenario, runA, runB);
+  const startedAt = Date.now();
+  const allRetries: RetryAttemptRecord[] = [];
+  const rawOutputs: string[] = [];
+  let contractRetries = 0;
+  let lastCode: JudgeErrorCode = 'JUDGE_LLM_ERROR';
+  let lastMessage = 'Judge failed.';
+  let lastFinishReason: string | null = null;
+  let lastHttpStatus: number | undefined;
+
+  for (let attempt = 0; attempt <= maxContractRetries; attempt += 1) {
+    let detail;
+    try {
+      detail = await completionFn(judgeConfig, messages, {
+        maxTokens,
+        responseFormat: { type: 'json_object' },
+        timeoutMs,
+        maxRetries: maxHttpRetries,
+        backoffBaseMs: opts.backoffBaseMs,
+        paceMs: opts.paceMs,
+      });
+    } catch (err) {
+      if (err instanceof LlmRequestError) {
+        allRetries.push(...err.retries);
+        lastHttpStatus = err.httpStatus;
+        if (err.rawBody) rawOutputs.push(sanitizeSecrets(err.rawBody));
+        lastMessage = sanitizeSecrets(err.message);
+      } else {
+        lastMessage = sanitizeSecrets(err instanceof Error ? err.message : String(err));
+      }
+      throw new JudgeContractError(lastMessage, {
+        code: 'JUDGE_LLM_ERROR',
+        scenarioId: scenario.id,
+        passLabel,
+        finishReason: lastFinishReason,
+        httpStatus: lastHttpStatus,
+        retries: allRetries,
+        contractRetries,
+        rawOutputs,
+        elapsedMs: Date.now() - startedAt,
+      });
+    }
+
+    allRetries.push(...detail.retries);
+    lastFinishReason = detail.finishReason;
+    lastHttpStatus = detail.httpStatus;
+    const sanitizedContent = sanitizeSecrets(detail.content);
+    rawOutputs.push(sanitizedContent);
+
+    if (detail.finishReason === 'length') {
+      lastCode = 'JUDGE_TRUNCATED';
+      lastMessage = `Judge response truncated (finish_reason="length", max_tokens=${maxTokens}).`;
+    } else {
+      let parsed: unknown;
+      try {
+        parsed = extractJsonObject<unknown>(detail.content);
+      } catch (err) {
+        lastCode = 'JUDGE_JSON_PARSE';
+        lastMessage = sanitizeSecrets(err instanceof Error ? err.message : String(err));
+        parsed = undefined;
+      }
+
+      if (parsed !== undefined) {
+        try {
+          const judgment = validateSinglePassJudgment(parsed);
+          const meta: JudgePassMeta = {
+            finishReason: detail.finishReason,
+            httpStatus: detail.httpStatus,
+            latencyMs: Date.now() - startedAt,
+            retries: allRetries,
+            contractRetries,
+            rawOutput: sanitizedContent,
+            model: detail.model,
+          };
+          return { judgment, meta };
+        } catch (err) {
+          lastCode = 'JUDGE_SCHEMA_INVALID';
+          lastMessage = sanitizeSecrets(err instanceof Error ? err.message : String(err));
+        }
+      }
+    }
+
+    if (attempt < maxContractRetries) {
+      contractRetries += 1;
+      const waitMs = Math.min(backoffBaseMs * 2 ** attempt, 10_000);
+      if (waitMs > 0) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+    }
+  }
+
+  throw new JudgeContractError(lastMessage, {
+    code: lastCode,
+    scenarioId: scenario.id,
+    passLabel,
+    finishReason: lastFinishReason,
+    httpStatus: lastHttpStatus,
+    retries: allRetries,
+    contractRetries,
+    rawOutputs,
+    elapsedMs: Date.now() - startedAt,
+  });
+}
+
 export async function runSingleJudgePass(
   scenario: GoldenScenario,
   runA: ScenarioRunResult,
   runB: ScenarioRunResult,
   judgeConfig: LlmRoleConfig,
+  opts: JudgeExecutionOptions = {},
 ): Promise<SinglePassJudgment> {
-  const messages = buildJudgeMessages(scenario, runA, runB);
-  const raw = await chatCompletion(judgeConfig, messages);
-  return extractJsonObject<SinglePassJudgment>(raw);
+  const { judgment } = await runSingleJudgePassDetailed(
+    scenario,
+    runA,
+    runB,
+    judgeConfig,
+    'pass1',
+    opts,
+  );
+  return judgment;
 }
 
 /**
@@ -95,13 +352,47 @@ export async function judgeScenarioDualPass(
   baselineRun: ScenarioRunResult,
   candidateRun: ScenarioRunResult,
   judgeConfig: LlmRoleConfig,
+  opts: JudgeExecutionOptions = {},
 ): Promise<ScenarioBlindResult> {
-  const pass1 = await runSingleJudgePass(scenario, baselineRun, candidateRun, judgeConfig);
-  const pass2 = await runSingleJudgePass(scenario, candidateRun, baselineRun, judgeConfig);
+  const startedAt = Date.now();
+  const pass1Res = await runSingleJudgePassDetailed(
+    scenario,
+    baselineRun,
+    candidateRun,
+    judgeConfig,
+    'pass1',
+    opts,
+  );
+  const pass2Res = await runSingleJudgePassDetailed(
+    scenario,
+    candidateRun,
+    baselineRun,
+    judgeConfig,
+    'pass2',
+    opts,
+  );
   const notebookHealth =
     scenario.midSessionTriggerTurn !== undefined
       ? checkNotebookHealth(candidateRun.notebookAfter, scenario)
       : { ok: true, reasons: [] };
 
-  return aggregateDualPassJudgment(scenario.id, pass1, pass2, notebookHealth);
+  const aggregated = aggregateDualPassJudgment(
+    scenario.id,
+    pass1Res.judgment,
+    pass2Res.judgment,
+    notebookHealth,
+  );
+  const totalRetries =
+    pass1Res.meta.retries.length +
+    pass1Res.meta.contractRetries +
+    pass2Res.meta.retries.length +
+    pass2Res.meta.contractRetries;
+
+  return {
+    ...aggregated,
+    pass1Meta: pass1Res.meta,
+    pass2Meta: pass2Res.meta,
+    totalRetries,
+    elapsedMs: Date.now() - startedAt,
+  };
 }

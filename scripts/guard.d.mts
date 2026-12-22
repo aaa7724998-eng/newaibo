@@ -8,6 +8,7 @@ export const NOTEBOOK_MAX_CHARS: number;
 export const SYSTEM_PROMPT_MAX_CHARS: number;
 export const REQUIRED_SCENARIO_COUNT: number;
 export const NEGATIVE_RULE_PATTERNS: string[];
+export const LOCKED_EVAL_PATHS: string[];
 
 export interface GuardCheckResult {
   ok: boolean;
@@ -29,10 +30,15 @@ export function checkProactiveBudget(proactiveDir: string): CoreBudgetResult;
 export function checkNegativePromptRules(text: string, fileLabel?: string): GuardCheckResult;
 export function checkSecretsInText(text: string, fileLabel?: string): GuardCheckResult;
 export function checkScenarios(scenariosDir: string): ScenarioCheckResult;
+export function checkLockedEvalFiles(
+  repoRoot: string,
+  env?: Record<string, string | undefined>,
+): GuardCheckResult;
 export function runGuard(repoRoot: string): {
   ok: boolean;
   core: CoreBudgetResult;
   proactive: CoreBudgetResult;
   scenarios: ScenarioCheckResult;
+  evalLock: GuardCheckResult;
   errors: string[];
 };
