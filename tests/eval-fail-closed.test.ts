@@ -494,4 +494,38 @@ describe('isolated Fail-Closed executeAbRun, incident packs, recurring breaker &
     expect(afterExists).toBe(beforeExists);
     expect(afterEntries).toEqual(beforeEntries);
   });
+
+  it('classifies plain session Error("LLM request failed (429): ...") as HTTP_429', async () => {
+    const root = makeTempDir('newaibo-http429-');
+    const failingFactory: CompanionEngineFactory = () => ({
+      async reply() {
+        throw new Error('LLM request failed (429): quota exceeded');
+      },
+      getNotebook: () => '',
+      async flushNotebook() {
+        return { before: '', after: '', updated: false };
+      },
+    });
+
+    const run = await executeAbRun({
+      scenarios,
+      baselineFactory: failingFactory,
+      candidateFactory: failingFactory,
+      simUser: stubSimUser,
+      judgeConfig: dummyJudgeConfig,
+      hypothesis: 'session-429-classification',
+      diffHash: 'h429',
+      runsDir: path.join(root, 'runs'),
+      incidentsDir: path.join(root, 'incidents'),
+      receiptPath: path.join(root, '.last-pass.json'),
+      interScenarioCooldownMs: 0,
+      runId: '2026-12-22T05-00-00-000Z',
+    });
+
+    expect(run.verdict.verdict).toBe('INVALID_RUN');
+    expect(run.verdict.infraErrors).toHaveLength(6);
+    expect(run.verdict.infraErrors[0].stage).toBe('session');
+    expect(run.verdict.infraErrors[0].code).toBe('HTTP_429');
+    expect(run.verdict.infraErrors[0].httpStatus).toBe(429);
+  });
 });

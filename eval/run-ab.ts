@@ -260,6 +260,20 @@ function toScenarioInfraError(
     };
   }
   const msg = sanitizeSecrets(err instanceof Error ? err.message : String(err));
+  const httpMatch = msg.match(/LLM request failed \((\d{3})\)/);
+  if (httpMatch) {
+    const httpStatus = Number(httpMatch[1]);
+    return {
+      scenarioId,
+      stage,
+      code: `HTTP_${httpStatus}`,
+      message: msg,
+      httpStatus,
+      retries: [],
+      elapsedMs,
+      timestamp,
+    };
+  }
   const code = /timeout/i.test(msg) ? 'SCENARIO_TIMEOUT' : 'UNEXPECTED_ERROR';
   return {
     scenarioId,
