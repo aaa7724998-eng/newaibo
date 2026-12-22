@@ -383,10 +383,21 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// Register minimal same-origin static shell Service Worker
+// Register minimal same-origin static shell Service Worker with automatic update reload
 if ('serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  if (hadController) {
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    });
+  }
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('./sw.js').catch(() => {});
+    void navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .catch(() => {});
   });
 }
 

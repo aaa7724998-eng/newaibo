@@ -117,5 +117,10 @@ describe('GitHub Pages static PWA build', () => {
     expect(html).toContain('./manifest.webmanifest');
     expect(html).toContain('./app.js');
     expect(checkSecretsInText(html, 'dist-pages/index.html').ok).toBe(true);
+
+    const sw = fs.readFileSync(path.join(outDir, 'sw.js'), 'utf8');
+    expect(sw).not.toContain('__BUILD_HASH__');
+    expect(sw).toMatch(/newaibo-shell-[0-9a-f]{8}/);
+    expect(sw).toContain("cache: 'no-cache'");
   });
 });

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,8 +65,23 @@ export async function buildPages(outDir = DEFAULT_OUT_DIR) {
     plugins: [nodeBuiltinsShimPlugin],
   });
 
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(path.join(outDir, 'app.js')));
+  hash.update(fs.readFileSync(path.join(PWA_SRC_DIR, 'index.html')));
+  hash.update(fs.readFileSync(path.join(PWA_SRC_DIR, 'manifest.webmanifest')));
+  const buildHash = hash.digest('hex').slice(0, 8);
+
   for (const file of STATIC_ASSETS) {
-    fs.copyFileSync(path.join(PWA_SRC_DIR, file), path.join(outDir, file));
+    if (file === 'sw.js') {
+      const swSource = fs.readFileSync(path.join(PWA_SRC_DIR, file), 'utf8');
+      fs.writeFileSync(
+        path.join(outDir, file),
+        swSource.replaceAll('__BUILD_HASH__', buildHash),
+        'utf8',
+      );
+    } else {
+      fs.copyFileSync(path.join(PWA_SRC_DIR, file), path.join(outDir, file));
+    }
   }
 
   return { outDir, files: ['app.js', ...STATIC_ASSETS] };

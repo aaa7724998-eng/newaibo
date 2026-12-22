@@ -1,11 +1,20 @@
-const CACHE_NAME = 'newaibo-shell-v1';
+const CACHE_NAME = 'newaibo-shell-__BUILD_HASH__';
 const SHELL_ASSETS = ['./', './index.html', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then((cache) =>
+        Promise.all(
+          SHELL_ASSETS.map(async (asset) => {
+            const response = await fetch(new Request(asset, { cache: 'reload' }));
+            if (response.ok) {
+              await cache.put(asset, response);
+            }
+          }),
+        ),
+      )
       .then(() => self.skipWaiting()),
   );
 });
@@ -30,7 +39,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response.ok) {
           const clone = response.clone();
