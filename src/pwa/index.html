@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#161a22" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="阿圓" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <title>newaibo · 阿圓</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #161a22;
+      --panel-alt: #1d232e;
+      --border: #2a3242;
+      --text: #eef1f6;
+      --muted: #8b95a7;
+      --accent: #6aa9ff;
+      --user-bg: #264875;
+      --bot-bg: #1e2533;
+      --ok: #4fd1a5;
+      --warn: #f5b971;
+      --err: #ff7a8a;
+      font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      overscroll-behavior: none;
+    }
+    body {
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .avatar {
+      width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0;
+      border: 1px solid var(--border);
+    }
+    .brand-text { display: flex; flex-direction: column; min-width: 0; }
+    .brand-name { font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 6px; }
+    .brand-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .dot.ready { background: var(--ok); }
+    .dot.missing { background: var(--warn); }
+    .toolbar { display: flex; gap: 6px; flex-shrink: 0; }
+    button {
+      background: var(--panel-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 11px;
+      min-height: 36px;
+      font-size: 12.5px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    button:active { transform: scale(0.98); }
+    button.primary { background: #26508a; border-color: #366bb5; font-weight: 600; }
+    button.danger { border-color: #5b313a; color: #ff9ba8; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+    }
+    #chat {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      height: 100%;
+    }
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 16px 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .bubble {
+      max-width: 82%;
+      padding: 10px 13px;
+      border-radius: 16px;
+      line-height: 1.55;
+      font-size: 15px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .bubble.user { align-self: flex-end; background: var(--user-bg); border-bottom-right-radius: 4px; }
+    .bubble.assistant {
+      align-self: flex-start;
+      background: var(--bot-bg);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+    .bubble.typing { display: inline-flex; gap: 5px; padding: 12px 15px; }
+    .bubble.typing span {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--muted);
+      animation: blink 1.2s infinite ease-in-out;
+    }
+    .bubble.typing span:nth-child(2) { animation-delay: 0.2s; }
+    .bubble.typing span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+    .empty {
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.7;
+      text-align: center;
+      margin: auto 16px;
+    }
+    .empty span { font-size: 12.5px; opacity: 0.85; }
+    .resume-divider {
+      text-align: center;
+      font-size: 11px;
+      color: var(--muted);
+      margin: 8px 0 4px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .resume-divider::before, .resume-divider::after {
+      content: ""; flex: 1; height: 1px; background: var(--border);
+    }
+    #composer {
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    #input {
+      flex: 1;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 10px 14px;
+      font-size: 15px;
+      line-height: 1.4;
+      resize: none;
+      max-height: 120px;
+      outline: none;
+      font-family: inherit;
+    }
+    #input:focus { border-color: var(--accent); }
+    #btnSend { min-height: 40px; padding: 0 16px; border-radius: 20px; flex-shrink: 0; }
+    #xray {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: var(--panel);
+      flex-direction: column;
+      padding: calc(10px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));
+      overflow-y: auto;
+      gap: 12px;
+    }
+    main.xray-open #xray { display: flex; }
+    .xray-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .xray-header h2 { margin: 0; font-size: 14px; color: var(--accent); }
+    .xray-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .metric {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .metric .label { font-size: 11px; color: var(--muted); }
+    .metric .val { font-size: 13px; font-weight: 600; margin-top: 2px; word-break: break-all; }
+    .metric .val.ok { color: var(--ok); }
+    .metric .val.warn { color: var(--warn); }
+    section.card {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+    }
+    section.card h3 { margin: 0 0 8px 0; font-size: 12px; color: var(--accent); }
+    pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #d6dde9;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .diff-grid { display: grid; gap: 6px; }
+    .diff-tag { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+    .diff-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: rgba(5, 8, 12, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 420px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal h2 { margin: 0; font-size: 16px; }
+    .privacy-note {
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--ok);
+      background: rgba(79, 209, 165, 0.08);
+      border: 1px solid rgba(79, 209, 165, 0.25);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 12px; color: var(--muted); }
+    .field input, .field select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 14px;
+      width: 100%;
+    }
+    .key-row { display: flex; gap: 6px; }
+    .key-row button { flex-shrink: 0; }
+    .modal-footer { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+    .test-result { font-size: 12px; min-height: 16px; }
+    .test-result.ok { color: var(--ok); }
+    .test-result.err { color: var(--err); }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(74px + env(safe-area-inset-bottom));
+      transform: translateX(-50%) translateY(10px);
+      background: #232b3a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 50;
+      max-width: 90vw;
+      text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast.error { border-color: var(--err); color: #ffb3bc; }
+    @media (min-width: 960px) {
+      main.xray-open { grid-template-columns: 1fr 420px; }
+      #chat { border-right: 1px solid var(--border); }
+      #xray {
+        position: static;
+        inset: auto;
+        z-index: auto;
+        padding: 14px;
+      }
+      #btnCloseXray { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img class="avatar" src="./icon.svg" alt="阿圓" />
+      <div class="brand-text">
+        <div class="brand-name"><span id="statusDot" class="dot missing"></span>阿圓 · newaibo</div>
+        <div class="brand-sub" id="modelBadge">gemini-2.5-flash</div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <button id="btnToggleXray" type="button">X-Ray</button>
+      <button id="btnOpenSettings" type="button">設定</button>
+    </div>
+  </header>
+
+  <main id="layout">
+    <div id="chat">
+      <div id="messages"></div>
+      <form id="composer">
+        <textarea id="input" rows="1" placeholder="跟阿圓說點什麼…"></textarea>
+        <button id="btnSend" class="primary" type="submit">送出</button>
+      </form>
+    </div>
+
+    <aside id="xray" aria-label="X-Ray 透視面板">
+      <div class="xray-header">
+        <h2>Glass-Box X-Ray 透視</h2>
+        <button id="btnCloseXray" type="button">關閉</button>
+      </div>
+      <div class="xray-actions">
+        <button id="btnFlush" type="button">整理活筆記本</button>
+        <button id="btnResetChat" type="button">重開對話</button>
+        <button id="btnExport" type="button">匯出備份</button>
+        <button id="btnImport" type="button">匯入備份</button>
+        <button id="btnResetNotebook" class="danger" type="button">重設筆記</button>
+        <input id="importFile" type="file" accept="application/json" hidden />
+      </div>
+      <div class="metrics">
+        <div class="metric"><div class="label">Model</div><div class="val" id="mModel">—</div></div>
+        <div class="metric"><div class="label">Latency</div><div class="val" id="mLatency">—</div></div>
+        <div class="metric"><div class="label">System Prompt</div><div class="val ok" id="mSysChars">0 / 1200</div></div>
+        <div class="metric"><div class="label">Notebook</div><div class="val ok" id="mNbChars">0 / 450</div></div>
+      </div>
+      <section class="card">
+        <h3>目前活筆記本（localStorage）</h3>
+        <pre id="xNotebook">—</pre>
+      </section>
+      <section class="card">
+        <h3>Notebook Diff（Before → After）</h3>
+        <div class="diff-grid">
+          <div><div class="diff-tag">Before</div><div class="diff-box"><pre id="xDiffBefore">尚無更新</pre></div></div>
+          <div><div class="diff-tag">After</div><div class="diff-box"><pre id="xDiffAfter">尚無更新</pre></div></div>
+        </div>
+      </section>
+      <section class="card">
+        <h3>本輪 System Prompt</h3>
+        <pre id="xSystemPrompt">送出訊息後顯示</pre>
+      </section>
+      <section class="card">
+        <h3>本輪完整 Messages JSON</h3>
+        <pre id="xMessages">[]</pre>
+      </section>
+    </aside>
+  </main>
+
+  <div id="settingsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <form id="settingsForm" class="modal">
+      <h2 id="settingsTitle">連線與模型設定（BYOK）</h2>
+      <div class="privacy-note">
+        隱私保證：API Key 僅儲存在你這台裝置的瀏覽器 <code>localStorage</code>，並由瀏覽器直接呼叫 LLM 端點，不會寫入 GitHub 或經過任何第三方伺服器。
+      </div>
+      <div class="field">
+        <label for="cfgApiKey">API Key（Gemini / OpenAI 相容）</label>
+        <div class="key-row">
+          <input id="cfgApiKey" type="password" placeholder="貼上你的 API Key" autocomplete="off" />
+          <button id="btnToggleKey" type="button">顯示</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="cfgBaseUrl">OpenAI 相容 Base URL</label>
+        <input id="cfgBaseUrl" type="url" required />
+      </div>
+      <div class="field">
+        <label for="cfgModel">對話模型（Model）</label>
+        <input id="cfgModel" type="text" required />
+      </div>
+      <div class="field">
+        <label for="cfgEffort">Reasoning Effort</label>
+        <select id="cfgEffort">
+          <option value="none">none（推薦，最快最自然）</option>
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+        </select>
+      </div>
+      <div id="testResult" class="test-result"></div>
+      <div class="modal-footer">
+        <button id="btnTestConn" type="button">測試連線</button>
+        <button id="btnCloseSettings" type="button">取消</button>
+        <button class="primary" type="submit">儲存設定</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

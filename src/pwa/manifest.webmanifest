@@ -1,0 +1,19 @@
+{
+  "name": "newaibo · 阿圓",
+  "short_name": "阿圓",
+  "description": "極簡透明的台式日常 AI 陪伴聊天（BYOK Glass-Box PWA）",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f1115",
+  "theme_color": "#161a22",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

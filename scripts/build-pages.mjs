@@ -1,0 +1,80 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PWA_SRC_DIR = path.join(REPO_ROOT, 'src', 'pwa');
+const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'dist-pages');
+const STATIC_ASSETS = ['index.html', 'manifest.webmanifest', 'sw.js', 'icon.svg'];
+
+/**
+ * Browser shim replacing Node-only builtins (node:fs, node:path) that live in
+ * unused CLI helper functions of src/core/llm.ts and src/core/notebook.ts.
+ * Keeps src/core/ 100% untouched while sharing the exact same engine code.
+ */
+const nodeBuiltinsShimPlugin = {
+  name: 'node-builtins-browser-shim',
+  setup(build) {
+    build.onResolve({ filter: /^node:(fs|path)$/ }, (args) => ({
+      path: args.path,
+      namespace: 'browser-shim',
+    }));
+    build.onLoad({ filter: /^node:fs$/, namespace: 'browser-shim' }, () => ({
+      contents: `
+        const notSupported = () => { throw new Error('node:fs is unavailable in browser builds'); };
+        export default { existsSync: () => false, readFileSync: notSupported, writeFileSync: notSupported, mkdirSync: notSupported };
+      `,
+      loader: 'js',
+    }));
+    build.onLoad({ filter: /^node:path$/, namespace: 'browser-shim' }, () => ({
+      contents: `
+        export default { join: (...parts) => parts.join('/'), dirname: (p) => String(p).split('/').slice(0, -1).join('/') || '.' };
+      `,
+      loader: 'js',
+    }));
+  },
+};
+
+/**
+ * Bundles src/pwa/app.ts and copies static PWA shell assets into outDir.
+ * @param {string} [outDir]
+ */
+export async function buildPages(outDir = DEFAULT_OUT_DIR) {
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+
+  await esbuild.build({
+    entryPoints: [path.join(PWA_SRC_DIR, 'app.ts')],
+    outfile: path.join(outDir, 'app.js'),
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: ['es2022'],
+    charset: 'utf8',
+    minify: true,
+    banner: {
+      js: 'const __nbProcess={env:{},cwd:()=>"/"};',
+    },
+    define: {
+      'process.env': '__nbProcess.env',
+      'process.cwd': '__nbProcess.cwd',
+    },
+    plugins: [nodeBuiltinsShimPlugin],
+  });
+
+  for (const file of STATIC_ASSETS) {
+    fs.copyFileSync(path.join(PWA_SRC_DIR, file), path.join(outDir, file));
+  }
+
+  return { outDir, files: ['app.js', ...STATIC_ASSETS] };
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const result = await buildPages();
+  console.log(
+    `[build:pages] Built ${result.files.length} files into ${path.relative(REPO_ROOT, result.outDir)}/ (${result.files.join(', ')}).`,
+  );
+}

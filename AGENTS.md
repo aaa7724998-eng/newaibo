@@ -7,13 +7,13 @@
 ## 1. 北極星與 v0.1 Non-Goals
 
 ### 唯一交付範圍（v0.1）
-- 極簡純 TypeScript 對話引擎（`src/core/`，Node 22，零重框架）。
-- CLI：`eval:ab`（6 情境多輪雙向盲測）、`eval:dry`（管線煙霧測試）、`guard`（憲法守衛）。
-- 極簡單頁 Web X-Ray 介面（Phase 1：左欄聊天、右欄可開關 Prompt／活筆記本 diff 透視）。
+- 極簡純 TypeScript 對話引擎（`src/core/`，零重框架）。
+- CLI：`eval:ab`（6 情境多輪雙向盲測）、`eval:dry`（管線煙霧測試）、`guard`（憲法守衛）、`chat`。
+- 極簡單頁 Web X-Ray 介面（本機 `src/web/`）與共用同一顆 `src/core/` 的純靜態 **GitHub Pages BYOK PWA**（`src/pwa/`，零後端、零金鑰入庫）。
 
 ### 明確 Non-Goals（v0.1 嚴禁實作）
 - 禁止 Live2D、立繪、動畫、表情狀態機。
-- 禁止語音（TTS / STT）、Android / Capacitor / PWA 打包、原生感測器（健康／睡眠／天氣／定位）。
+- 禁止語音（TTS / STT）、Android / Capacitor 原生打包、原生感測器（健康／睡眠／天氣／定位）。
 - 禁止聯網搜尋、Tool Calling、行事曆或前處理 sidecar LLM 呼叫。
 - 禁止向量資料庫、Embedding、知識圖譜、遺忘曲線公式與多層權重分數引擎。
 - 禁止帳號登入、雲端 DB、多頁設定、日記、成就與微調資料匯出。

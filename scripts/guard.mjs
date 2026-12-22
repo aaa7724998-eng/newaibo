@@ -27,7 +27,7 @@ export const SECRET_PATTERNS = [
   { name: 'GitHub PAT', regex: /ghp_[0-9A-Za-z]{20,}/g },
 ];
 
-const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'runs']);
+const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'dist-pages', 'runs']);
 
 function countLines(text) {
   if (text.length === 0) return 0;
