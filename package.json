@@ -12,6 +12,7 @@
     "test": "vitest run",
     "eval:ab": "tsx eval/run-ab.ts",
     "eval:dry": "tsx eval/run-ab.ts --dry-run",
+    "eval:selfplay": "tsx eval/self-play.ts",
     "chat": "tsx src/cli/chat.ts",
     "web": "tsx src/web/server.ts",
     "build:pages": "node scripts/build-pages.mjs",
