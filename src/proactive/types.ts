@@ -1,49 +1,44 @@
 import type { ChatTurn, ProactiveTriggerSource, TurnTrace } from '../core/types.js';
 
-export interface QuietHoursConfig { startHour: number; endHour: number; timeZone?: string; }
+export interface QuietHoursConfig { enabled?: boolean; startHour: number; endHour: number; timeZone?: string; }
 
 export interface ProactiveConfig {
-  enabled: boolean;
-  tickIntervalMs: number;
-  idleThresholdMs: number;
-  cooldownMs: number;
-  jitterMs: number;
-  maxUnansweredStreak: number;
-  quietHours: QuietHoursConfig;
-  backoffBaseMs: number;
-  backoffMaxMs: number;
-  unfinishedWindowMs: number;
+  enabled: boolean; tickIntervalMs: number; idleThresholdMs: number;
+  cooldownMs: number; silentCooldownMs: number; jitterMs: number;
+  maxUnansweredStreak: number; allowSilence: boolean; quietHours: QuietHoursConfig;
+  backoffBaseMs: number; backoffMaxMs: number; unfinishedWindowMs: number;
+}
+
+export type ProactiveConfigPatch = Partial<Omit<ProactiveConfig, 'quietHours'>> & {
+  quietHours?: Partial<QuietHoursConfig>;
+};
+
+export interface ProactivePersistedRuntime {
+  lastActivityAt?: number; unansweredStreak?: number; nextAllowedAt?: number;
+  lastTickAt?: number | null; lastSilentAt?: string | null;
 }
 
 export interface CuriosityThought { id: string; text: string; createdAt: number; expiresAt?: number; }
 
-/** Decoupled adapter compatible with future v0.2b src/curiosity/. */
+/** Decoupled adapter compatible with src/curiosity/. */
 export interface CuriositySource {
   peekFresh(now: number): CuriosityThought | null;
   markConsumed?(id: string, now: number): void;
 }
 
 export interface IncidentRecord {
-  timestamp: string;
-  source: 'proactive-scheduler';
-  message: string;
-  consecutiveFailures: number;
-  nextBackoffMs: number;
+  timestamp: string; source: 'proactive-scheduler'; message: string;
+  consecutiveFailures: number; nextBackoffMs: number;
 }
 
-/** Decoupled adapter compatible with future v0.2a src/debug/. */
 export interface IncidentRecorder {
   record(entry: IncidentRecord): void;
   list?(): IncidentRecord[];
 }
 
 export interface ProactiveMetadata {
-  eventId: number;
-  source: ProactiveTriggerSource;
-  reason: string;
-  idleMinutes: number;
-  curiosityId?: string;
-  createdAt: string;
+  eventId: number; source: ProactiveTriggerSource; reason: string;
+  idleMinutes: number; curiosityId?: string; createdAt: string;
 }
 
 export type GateSkipReason =
@@ -63,17 +58,19 @@ export interface GateInput {
 export interface ProactiveStateSnapshot {
   enabled: boolean; running: boolean; activeSseClients: number;
   unansweredStreak: number; maxUnansweredStreak: number;
-  nextAllowedAt: number; nextTickAt: number | null; lastActivityAt: number;
-  lastSkipReason: GateSkipReason | null;
+  nextAllowedAt: number; nextTickAt: number | null; nextTriggerEstimateAt: number | null;
+  lastActivityAt: number; lastTickAt: number | null;
+  lastSkipReason: GateSkipReason | null; lastSkipDetail: string | null;
+  quietHours: { enabled: boolean; startHour: number; endHour: number; timeZone: string };
+  idleThresholdMs: number; silentCooldownMs: number; allowSilence: boolean;
+  lastSilentAt: string | null;
   lastTrigger: { source: ProactiveTriggerSource; reason: string; at: string; silent: boolean } | null;
   consecutiveFailures: number; currentBackoffMs: number; incidents: IncidentRecord[];
 }
 
 export interface ProactiveSseEvent {
-  eventId: number;
-  turn: ChatTurn & { proactive: ProactiveMetadata };
-  trace: TurnTrace;
-  notebook: string;
+  eventId: number; turn: ChatTurn & { proactive: ProactiveMetadata };
+  trace: TurnTrace; notebook: string;
 }
 
 export type TickOutcome =

@@ -1,8 +1,9 @@
 import type { ChatTurn, CompanionSession } from '../core/types.js';
-import { computeNextCooldownAt, DEFAULT_PROACTIVE_CONFIG, evaluateProactiveGate } from './gate.js';
+import { computeNextCooldownAt, computeNextTriggerEstimateAt, DEFAULT_PROACTIVE_CONFIG, evaluateProactiveGate, normalizeHour, resolveDefaultTimeZone } from './gate.js';
 import type {
   CuriositySource, GateSkipReason, IncidentRecord, IncidentRecorder,
-  ProactiveConfig, ProactiveSseEvent, ProactiveStateSnapshot, TickOutcome,
+  ProactiveConfig, ProactiveConfigPatch, ProactivePersistedRuntime,
+  ProactiveSseEvent, ProactiveStateSnapshot, TickOutcome,
 } from './types.js';
 
 export function createMemoryIncidentRecorder(maxEntries = 30): IncidentRecorder {
@@ -12,19 +13,18 @@ export function createMemoryIncidentRecorder(maxEntries = 30): IncidentRecorder 
     list: () => [...entries],
   };
 }
-
-export function createNullCuriositySource(): CuriositySource {
-  return { peekFresh: () => null };
-}
+export function createNullCuriositySource(): CuriositySource { return { peekFresh: () => null }; }
 
 export interface ProactiveSchedulerOptions {
-  config?: Partial<ProactiveConfig>;
+  config?: ProactiveConfigPatch;
+  initialState?: ProactivePersistedRuntime;
   getSession: () => CompanionSession;
   getHistory: () => ChatTurn[];
   getActiveSseClients: () => number;
   isUserInFlight: () => boolean;
   getEpoch: () => number;
   onProactiveMessage: (event: Omit<ProactiveSseEvent, 'eventId'>) => ProactiveSseEvent;
+  onStatusChange?: (status: ProactiveStateSnapshot) => void;
   curiositySource?: CuriositySource;
   incidentRecorder?: IncidentRecorder;
   now?: () => number;
@@ -33,28 +33,54 @@ export interface ProactiveSchedulerOptions {
 
 export interface ProactiveScheduler {
   start(): void; stop(): void; tickOnce(): Promise<TickOutcome>;
-  notifyUserActivity(at?: number): void; reset(at?: number): void; getStatus(): ProactiveStateSnapshot;
+  notifyUserActivity(at?: number): void; reset(at?: number): void;
+  updateConfig(patch: ProactiveConfigPatch): ProactiveStateSnapshot;
+  getStatus(): ProactiveStateSnapshot;
 }
 
 export function createProactiveScheduler(opts: ProactiveSchedulerOptions): ProactiveScheduler {
   const config: ProactiveConfig = {
     ...DEFAULT_PROACTIVE_CONFIG, ...opts.config,
-    quietHours: { ...DEFAULT_PROACTIVE_CONFIG.quietHours, ...opts.config?.quietHours },
+    quietHours: {
+      ...DEFAULT_PROACTIVE_CONFIG.quietHours, ...opts.config?.quietHours,
+      enabled: opts.config?.quietHours?.enabled ?? DEFAULT_PROACTIVE_CONFIG.quietHours.enabled ?? true,
+      timeZone: opts.config?.quietHours?.timeZone || resolveDefaultTimeZone(),
+    },
   };
   const nowFn = opts.now ?? (() => Date.now());
   const randomFn = opts.random ?? Math.random;
   const curiosity = opts.curiositySource ?? createNullCuriositySource();
   const incidents = opts.incidentRecorder ?? createMemoryIncidentRecorder();
 
-  let running = false, ticking = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let nextTickAt: number | null = null;
-  let unansweredStreak = 0, nextAllowedAt = 0, consecutiveFailures = 0, currentBackoffMs = 0;
-  let lastActivityAt = nowFn();
-  let lastSkipReason: GateSkipReason | null = null;
+  let running = false, ticking = false, timer: ReturnType<typeof setTimeout> | null = null;
+  let nextTickAt: number | null = null, consecutiveFailures = 0, currentBackoffMs = 0;
+  let unansweredStreak = Math.max(0, opts.initialState?.unansweredStreak ?? 0);
+  let nextAllowedAt = Math.max(0, opts.initialState?.nextAllowedAt ?? 0);
+  let lastActivityAt = opts.initialState?.lastActivityAt ?? nowFn();
+  let lastTickAt: number | null = opts.initialState?.lastTickAt ?? null;
+  let lastSilentAt: string | null = opts.initialState?.lastSilentAt ?? null;
+  let lastSkipReason: GateSkipReason | null = null, lastSkipDetail: string | null = null;
   let lastTrigger: ProactiveStateSnapshot['lastTrigger'] = null;
 
   const clearTimer = () => { if (timer) clearTimeout(timer); timer = null; nextTickAt = null; };
+  const makeGateInput = (now: number) => ({
+    now, config, activeSseClients: opts.getActiveSseClients(), userInFlight: opts.isUserInFlight(),
+    unansweredStreak, nextAllowedAt, lastActivityAt, history: opts.getHistory(), curiosityThought: curiosity.peekFresh(now),
+  });
+  function getStatus(): ProactiveStateSnapshot {
+    const now = nowFn();
+    return {
+      enabled: config.enabled, running, activeSseClients: opts.getActiveSseClients(),
+      unansweredStreak, maxUnansweredStreak: config.maxUnansweredStreak,
+      nextAllowedAt, nextTickAt, nextTriggerEstimateAt: computeNextTriggerEstimateAt(makeGateInput(now)),
+      lastActivityAt, lastTickAt, lastSkipReason, lastSkipDetail,
+      quietHours: { enabled: config.quietHours.enabled !== false, startHour: normalizeHour(config.quietHours.startHour), endHour: normalizeHour(config.quietHours.endHour), timeZone: config.quietHours.timeZone || resolveDefaultTimeZone() },
+      idleThresholdMs: config.idleThresholdMs, silentCooldownMs: config.silentCooldownMs,
+      allowSilence: config.allowSilence, lastSilentAt, lastTrigger,
+      consecutiveFailures, currentBackoffMs, incidents: incidents.list ? incidents.list() : [],
+    };
+  }
+  const emitStatus = () => { opts.onStatusChange?.(getStatus()); };
 
   function scheduleNext(delayMs: number): void {
     clearTimer();
@@ -74,46 +100,34 @@ export function createProactiveScheduler(opts: ProactiveSchedulerOptions): Proac
     ticking = true;
     try {
       const now = nowFn();
-      const decision = evaluateProactiveGate({
-        now, config, activeSseClients: opts.getActiveSseClients(), userInFlight: opts.isUserInFlight(),
-        unansweredStreak, nextAllowedAt, lastActivityAt, history: opts.getHistory(),
-        curiosityThought: curiosity.peekFresh(now),
-      });
+      lastTickAt = now;
+      const decision = evaluateProactiveGate(makeGateInput(now));
       if (!decision.allowed) {
-        lastSkipReason = decision.skipReason;
+        lastSkipReason = decision.skipReason; lastSkipDetail = decision.detail;
         return { status: 'skipped', reason: decision.skipReason, detail: decision.detail };
       }
       const session = opts.getSession();
       if (!session.initiateFromIdle) return { status: 'discarded', reason: 'no-initiator' };
-
       const startEpoch = opts.getEpoch();
-      const res = await session.initiateFromIdle({
-        idleMinutes: decision.idleMinutes, hint: decision.hint,
-        source: decision.source, reason: decision.reason, allowSilence: true,
-      });
+      const res = await session.initiateFromIdle({ idleMinutes: decision.idleMinutes, hint: decision.hint, source: decision.source, reason: decision.reason, allowSilence: config.allowSilence });
       const finishedAt = nowFn();
-      consecutiveFailures = 0;
-      currentBackoffMs = 0;
-
+      consecutiveFailures = 0; currentBackoffMs = 0;
       if (opts.getEpoch() !== startEpoch || opts.isUserInFlight()) return { status: 'discarded', reason: 'race-activity' };
       if (opts.getActiveSseClients() <= 0) return { status: 'discarded', reason: 'no-active-sse' };
-
-      nextAllowedAt = computeNextCooldownAt(finishedAt, config.cooldownMs, config.jitterMs, randomFn);
-      lastSkipReason = null;
+      lastSkipReason = null; lastSkipDetail = null;
       const createdAt = new Date(finishedAt).toISOString();
       if (res.silent) {
-        lastTrigger = { source: decision.source, reason: decision.reason, at: createdAt, silent: true };
+        const silentBase = Math.min(config.cooldownMs, config.silentCooldownMs);
+        nextAllowedAt = computeNextCooldownAt(finishedAt, silentBase, Math.min(config.jitterMs, Math.round(silentBase * 0.5)), randomFn);
+        lastSilentAt = createdAt; lastTrigger = { source: decision.source, reason: decision.reason, at: createdAt, silent: true };
         return { status: 'silent', source: decision.source, reason: decision.reason };
       }
+      nextAllowedAt = computeNextCooldownAt(finishedAt, config.cooldownMs, config.jitterMs, randomFn);
       if (decision.curiosityId) curiosity.markConsumed?.(decision.curiosityId, finishedAt);
-      unansweredStreak += 1;
-      lastActivityAt = finishedAt;
+      unansweredStreak += 1; lastActivityAt = finishedAt;
       lastTrigger = { source: decision.source, reason: decision.reason, at: createdAt, silent: false };
       const event = opts.onProactiveMessage({
-        turn: {
-          role: 'assistant', content: res.reply, timestamp: createdAt,
-          proactive: { eventId: 0, source: decision.source, reason: decision.reason, idleMinutes: decision.idleMinutes, curiosityId: decision.curiosityId, createdAt },
-        },
+        turn: { role: 'assistant', content: res.reply, timestamp: createdAt, proactive: { eventId: 0, source: decision.source, reason: decision.reason, idleMinutes: decision.idleMinutes, curiosityId: decision.curiosityId, createdAt } },
         trace: res.trace, notebook: session.getNotebook(),
       });
       return { status: 'sent', event };
@@ -121,30 +135,38 @@ export function createProactiveScheduler(opts: ProactiveSchedulerOptions): Proac
       consecutiveFailures += 1;
       currentBackoffMs = Math.min(config.backoffBaseMs * 2 ** (consecutiveFailures - 1), config.backoffMaxMs);
       const message = err instanceof Error ? err.message : String(err);
-      incidents.record({
-        timestamp: new Date(nowFn()).toISOString(), source: 'proactive-scheduler',
-        message, consecutiveFailures, nextBackoffMs: currentBackoffMs,
-      });
+      incidents.record({ timestamp: new Date(nowFn()).toISOString(), source: 'proactive-scheduler', message, consecutiveFailures, nextBackoffMs: currentBackoffMs });
       return { status: 'error', message, backoffMs: currentBackoffMs };
-    } finally {
-      ticking = false;
-    }
+    } finally { ticking = false; emitStatus(); }
   }
 
   return {
-    start() { if (!running && config.enabled) { running = true; scheduleNext(config.tickIntervalMs); } },
-    stop() { running = false; clearTimer(); },
+    start() { if (!running && config.enabled) { running = true; scheduleNext(config.tickIntervalMs); emitStatus(); } },
+    stop() { running = false; clearTimer(); emitStatus(); },
     tickOnce,
-    notifyUserActivity(at = nowFn()) { unansweredStreak = 0; lastActivityAt = at; },
+    notifyUserActivity(at = nowFn()) { unansweredStreak = 0; lastActivityAt = at; emitStatus(); },
     reset(at = nowFn()) {
-      unansweredStreak = 0; lastActivityAt = at; nextAllowedAt = 0;
-      lastSkipReason = null; lastTrigger = null; consecutiveFailures = 0; currentBackoffMs = 0;
+      unansweredStreak = 0; lastActivityAt = at; nextAllowedAt = 0; lastTickAt = null;
+      lastSkipReason = null; lastSkipDetail = null; lastSilentAt = null; lastTrigger = null;
+      consecutiveFailures = 0; currentBackoffMs = 0; emitStatus();
     },
-    getStatus: () => ({
-      enabled: config.enabled, running, activeSseClients: opts.getActiveSseClients(),
-      unansweredStreak, maxUnansweredStreak: config.maxUnansweredStreak, nextAllowedAt, nextTickAt,
-      lastActivityAt, lastSkipReason, lastTrigger, consecutiveFailures, currentBackoffMs,
-      incidents: incidents.list ? incidents.list() : [],
-    }),
+    updateConfig(patch: ProactiveConfigPatch) {
+      const { quietHours, ...rest } = patch;
+      Object.assign(config, rest);
+      if (quietHours) {
+        config.quietHours = {
+          ...config.quietHours, ...quietHours,
+          enabled: quietHours.enabled ?? config.quietHours.enabled,
+          startHour: quietHours.startHour !== undefined ? normalizeHour(quietHours.startHour) : config.quietHours.startHour,
+          endHour: quietHours.endHour !== undefined ? normalizeHour(quietHours.endHour) : config.quietHours.endHour,
+          timeZone: quietHours.timeZone || config.quietHours.timeZone || resolveDefaultTimeZone(),
+        };
+      }
+      if (!config.enabled) { running = false; clearTimer(); } else { running = true; scheduleNext(config.tickIntervalMs); }
+      const snap = getStatus();
+      opts.onStatusChange?.(snap);
+      return snap;
+    },
+    getStatus,
   };
 }

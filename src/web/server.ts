@@ -10,9 +10,10 @@ import { createProactiveScheduler } from '../proactive/scheduler.js';
 import type {
   CuriositySource,
   IncidentRecorder,
-  ProactiveConfig,
+  ProactiveConfigPatch,
   ProactiveMetadata,
   ProactiveSseEvent,
+  ProactiveStateSnapshot,
 } from '../proactive/types.js';
 
 const WEB_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -27,10 +28,11 @@ export interface WebServerOptions {
   notebookPath?: string;
   persistNotebook?: boolean;
   modelName?: string;
-  proactive?: Partial<ProactiveConfig>;
+  proactive?: ProactiveConfigPatch;
   curiositySource?: CuriositySource;
   incidentRecorder?: IncidentRecorder;
   autoStartScheduler?: boolean;
+  keepAliveMs?: number;
   now?: () => number;
   random?: () => number;
 }
@@ -97,6 +99,19 @@ export function createWebServer(opts: WebServerOptions = {}) {
     }
   };
 
+  const formatStatusFrame = (status: ProactiveStateSnapshot) =>
+    `event: status\ndata: ${JSON.stringify(status)}\n\n`;
+
+  const broadcastSseStatus = (status: ProactiveStateSnapshot) => {
+    if (sseClients.size === 0) return;
+    const frame = formatStatusFrame(status);
+    for (const client of sseClients) {
+      if (!client.writableEnded) {
+        client.write(frame);
+      }
+    }
+  };
+
   const scheduler = createProactiveScheduler({
     config: opts.proactive,
     curiositySource: opts.curiositySource,
@@ -108,6 +123,7 @@ export function createWebServer(opts: WebServerOptions = {}) {
     getActiveSseClients: () => sseClients.size,
     isUserInFlight: () => inFlightChatCount > 0,
     getEpoch: () => activityEpoch,
+    onStatusChange: (status) => broadcastSseStatus(status),
     onProactiveMessage: (payload) => {
       nextEventId += 1;
       const meta: ProactiveMetadata = { ...payload.turn.proactive, eventId: nextEventId };
@@ -135,10 +151,14 @@ export function createWebServer(opts: WebServerOptions = {}) {
   });
 
   const keepAliveTimer = setInterval(() => {
+    const statusFrame = formatStatusFrame(scheduler.getStatus());
     for (const client of sseClients) {
-      if (!client.writableEnded) client.write(': keep-alive\n\n');
+      if (!client.writableEnded) {
+        client.write(': keep-alive\n\n');
+        client.write(statusFrame);
+      }
     }
-  }, 25_000);
+  }, opts.keepAliveMs ?? 25_000);
   keepAliveTimer.unref?.();
 
   const shouldAutoStart = opts.autoStartScheduler ?? opts.proactive?.enabled !== false;
@@ -167,6 +187,7 @@ export function createWebServer(opts: WebServerOptions = {}) {
         });
         res.write(': connected\n\n');
         sseClients.add(res);
+        res.write(formatStatusFrame(scheduler.getStatus()));
         for (const ev of eventBuffer) {
           if (ev.eventId > lastEventId && !res.writableEnded) {
             res.write(formatSseFrame(ev.eventId, 'proactive', ev));
@@ -195,6 +216,78 @@ export function createWebServer(opts: WebServerOptions = {}) {
 
       if (method === 'GET' && urlPath === '/api/proactive/status') {
         sendJson(res, 200, scheduler.getStatus());
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/proactive/config') {
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody<Record<string, unknown>>(req);
+        } catch {
+          sendJson(res, 400, { error: 'Invalid JSON body.' });
+          return;
+        }
+        const patch: ProactiveConfigPatch = {};
+        if (body.enabled !== undefined) {
+          if (typeof body.enabled !== 'boolean') {
+            sendJson(res, 400, { error: 'Field "enabled" must be a boolean.' });
+            return;
+          }
+          patch.enabled = body.enabled;
+        }
+        if (body.allowSilence !== undefined) {
+          if (typeof body.allowSilence !== 'boolean') {
+            sendJson(res, 400, { error: 'Field "allowSilence" must be a boolean.' });
+            return;
+          }
+          patch.allowSilence = body.allowSilence;
+        }
+        if (body.idleThresholdMs !== undefined) {
+          if (typeof body.idleThresholdMs !== 'number' || !Number.isFinite(body.idleThresholdMs) || body.idleThresholdMs < 0) {
+            sendJson(res, 400, { error: 'Field "idleThresholdMs" must be a non-negative number.' });
+            return;
+          }
+          patch.idleThresholdMs = body.idleThresholdMs;
+        }
+        if (body.quietHours !== undefined) {
+          if (!body.quietHours || typeof body.quietHours !== 'object' || Array.isArray(body.quietHours)) {
+            sendJson(res, 400, { error: 'Field "quietHours" must be an object.' });
+            return;
+          }
+          const q = body.quietHours as Record<string, unknown>;
+          const qPatch: NonNullable<ProactiveConfigPatch['quietHours']> = {};
+          if (q.enabled !== undefined) {
+            if (typeof q.enabled !== 'boolean') {
+              sendJson(res, 400, { error: 'quietHours.enabled must be a boolean.' });
+              return;
+            }
+            qPatch.enabled = q.enabled;
+          }
+          if (q.startHour !== undefined) {
+            if (typeof q.startHour !== 'number' || !Number.isInteger(q.startHour) || q.startHour < 0 || q.startHour > 23) {
+              sendJson(res, 400, { error: 'quietHours.startHour must be an integer 0..23.' });
+              return;
+            }
+            qPatch.startHour = q.startHour;
+          }
+          if (q.endHour !== undefined) {
+            if (typeof q.endHour !== 'number' || !Number.isInteger(q.endHour) || q.endHour < 0 || q.endHour > 23) {
+              sendJson(res, 400, { error: 'quietHours.endHour must be an integer 0..23.' });
+              return;
+            }
+            qPatch.endHour = q.endHour;
+          }
+          if (q.timeZone !== undefined) {
+            if (typeof q.timeZone !== 'string' || !q.timeZone.trim()) {
+              sendJson(res, 400, { error: 'quietHours.timeZone must be a non-empty string.' });
+              return;
+            }
+            qPatch.timeZone = q.timeZone.trim();
+          }
+          patch.quietHours = qPatch;
+        }
+        const status = scheduler.updateConfig(patch);
+        sendJson(res, 200, { status });
         return;
       }
 

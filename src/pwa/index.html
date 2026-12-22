@@ -118,6 +118,19 @@
       border: 1px solid var(--border);
       border-bottom-left-radius: 4px;
     }
+    .bubble.assistant.proactive { border-color: #4f7ab8; background: #1d2638; }
+    .proactive-badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #a9ccff;
+      background: rgba(106, 169, 255, 0.16);
+      border: 1px solid rgba(106, 169, 255, 0.35);
+      border-radius: 999px;
+      padding: 1px 8px;
+      margin-bottom: 5px;
+    }
+    .proactive-reason { font-size: 11px; color: var(--muted); margin-top: 4px; }
     .bubble.typing { display: inline-flex; gap: 5px; padding: 12px 15px; }
     .bubble.typing span {
       width: 6px; height: 6px; border-radius: 50%; background: var(--muted);
@@ -274,6 +287,24 @@
     }
     .key-row { display: flex; gap: 6px; }
     .key-row button { flex-shrink: 0; }
+    .proactive-settings-box {
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .toggle-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+    .hours-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+    .hours-row input[type="number"] {
+      width: 58px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 13px;
+    }
     .modal-footer { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
     .test-result { font-size: 12px; min-height: 16px; }
     .test-result.ok { color: var(--ok); }
@@ -342,6 +373,7 @@
       </div>
       <div class="xray-actions">
         <button id="btnFlush" type="button">整理活筆記本</button>
+        <button id="btnProactiveTick" type="button">手動測試 Tick</button>
         <button id="btnResetChat" type="button">重開對話</button>
         <button id="btnExport" type="button">匯出備份</button>
         <button id="btnImport" type="button">匯入備份</button>
@@ -354,6 +386,10 @@
         <div class="metric"><div class="label">System Prompt</div><div class="val ok" id="mSysChars">0 / 1200</div></div>
         <div class="metric"><div class="label">Notebook</div><div class="val ok" id="mNbChars">0 / 450</div></div>
       </div>
+      <section class="card">
+        <h3>主動發話與排程狀態</h3>
+        <pre id="xProactive">初始化中…</pre>
+      </section>
       <section class="card">
         <h3>目前活筆記本（localStorage）</h3>
         <pre id="xNotebook">—</pre>
@@ -405,6 +441,15 @@
           <option value="medium">medium</option>
           <option value="high">high</option>
         </select>
+      </div>
+      <div class="proactive-settings-box">
+        <label class="toggle-row"><input id="cfgProactiveEnabled" type="checkbox" checked />啟用主動發話排程</label>
+        <label class="toggle-row"><input id="cfgQuietEnabled" type="checkbox" checked />啟用免打擾時段（取消勾選即一鍵關閉）</label>
+        <div class="hours-row">
+          <span>起</span><input id="cfgQuietStart" type="number" min="0" max="23" value="23" />
+          <span>時 ～ 迄</span><input id="cfgQuietEnd" type="number" min="0" max="23" value="8" />
+          <span>時（<span id="cfgQuietTz">本地時區</span>）</span>
+        </div>
       </div>
       <div id="testResult" class="test-result"></div>
       <div class="modal-footer">

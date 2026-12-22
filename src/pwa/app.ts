@@ -1,7 +1,8 @@
 import { createCompanionEngine } from '../core/chat.js';
 import { callChatCompletion, DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
-import type { ChatTurn, CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
+import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
+import { createPwaProactiveController } from './proactive.js';
 import {
   exportBackupJson,
   loadHistory,
@@ -15,6 +16,7 @@ import {
   saveLastTrace,
   saveNotebook,
   saveSettings,
+  type PwaChatTurn,
   type PwaSettings,
   type ReasoningEffort,
 } from './storage.js';
@@ -33,6 +35,11 @@ const apiKeyInput = $<HTMLInputElement>('cfgApiKey');
 const baseUrlInput = $<HTMLInputElement>('cfgBaseUrl');
 const modelInput = $<HTMLInputElement>('cfgModel');
 const effortSelect = $<HTMLSelectElement>('cfgEffort');
+const proactiveEnabledInput = $<HTMLInputElement>('cfgProactiveEnabled');
+const quietEnabledInput = $<HTMLInputElement>('cfgQuietEnabled');
+const quietStartInput = $<HTMLInputElement>('cfgQuietStart');
+const quietEndInput = $<HTMLInputElement>('cfgQuietEnd');
+const quietTzEl = $('cfgQuietTz');
 const toggleKeyBtn = $<HTMLButtonElement>('btnToggleKey');
 const testConnBtn = $<HTMLButtonElement>('btnTestConn');
 const testResultEl = $('testResult');
@@ -41,13 +48,44 @@ const toastEl = $('toast');
 
 const storage = window.localStorage;
 let settings: PwaSettings = loadSettings(storage);
-let history: ChatTurn[] = loadHistory(storage);
+let history: PwaChatTurn[] = loadHistory(storage);
 let lastTrace: TurnTrace | null = loadLastTrace(storage);
 let lastDiff: NotebookDiff | null = loadLastDiff(storage);
 let session: CompanionSession = createSession(loadNotebook(storage));
 let busy = false;
+let activityEpoch = 0;
 let toastTimer: number | null = null;
 const initialHasHistory = history.length > 0;
+
+const SOURCE_LABELS: Record<string, string> = {
+  idle: 'Idle Gap（動態靜默間隔）',
+  curiosity: 'Fresh Curiosity Thought（新鮮念頭）',
+  unfinished: 'Unfinished Thread（未完話題）',
+};
+
+const proactive = createPwaProactiveController({
+  storage,
+  getSession: () => session,
+  getHistory: () => history,
+  hasApiKey: () => settings.apiKey.trim().length > 0,
+  isUserInFlight: () => busy,
+  getEpoch: () => activityEpoch,
+  onProactiveTurn: (event) => {
+    history.push(event.turn);
+    lastTrace = event.trace;
+    if (event.trace.notebookDiff.updated) {
+      lastDiff = event.trace.notebookDiff;
+      saveLastDiff(storage, lastDiff);
+    }
+    saveHistory(storage, history);
+    saveNotebook(storage, event.notebook);
+    saveLastTrace(storage, lastTrace);
+    renderHistory(false, false);
+    renderXray();
+    showToast('Aibo 主動傳了一則訊息');
+  },
+  onStatusChange: () => renderProactivePanel(),
+});
 
 function createSession(initialNotebook: string): CompanionSession {
   return createCompanionEngine({
@@ -91,8 +129,23 @@ function renderHistory(showResumeDivider: boolean, typing = false): void {
 
   for (const turn of history) {
     const div = document.createElement('div');
-    div.className = `bubble ${turn.role}`;
-    div.textContent = turn.content;
+    const isProactive = turn.role === 'assistant' && Boolean(turn.proactive);
+    div.className = `bubble ${turn.role}${isProactive ? ' proactive' : ''}`;
+    if (isProactive && turn.proactive) {
+      const badge = document.createElement('div');
+      badge.className = 'proactive-badge';
+      badge.textContent = `主動發話 · ${SOURCE_LABELS[turn.proactive.source] || turn.proactive.source}`;
+      div.appendChild(badge);
+      const body = document.createElement('div');
+      body.textContent = turn.content;
+      div.appendChild(body);
+      const reason = document.createElement('div');
+      reason.className = 'proactive-reason';
+      reason.textContent = `理由：${turn.proactive.reason}`;
+      div.appendChild(reason);
+    } else {
+      div.textContent = turn.content;
+    }
     messagesEl.appendChild(div);
   }
 
@@ -114,6 +167,56 @@ function renderHistory(showResumeDivider: boolean, typing = false): void {
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
+function fmtTime(ts: number | string | null): string {
+  if (!ts) return '尚未執行';
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleTimeString('zh-TW', { hour12: false });
+}
+
+function fmtCountdown(targetAt: number | null): string {
+  if (!targetAt) return '無（排程停用或已達未讀上限）';
+  const diffSec = Math.ceil((targetAt - Date.now()) / 1000);
+  if (diffSec <= 0) return '已到期（等待下次 tick / 切回前景）';
+  const h = Math.floor(diffSec / 3600);
+  const m = Math.floor((diffSec % 3600) / 60);
+  const s = diffSec % 60;
+  if (h > 0) return `${h} 小時 ${m} 分 ${s} 秒後（${fmtTime(targetAt)}）`;
+  if (m > 0) return `${m} 分 ${s} 秒後（${fmtTime(targetAt)}）`;
+  return `${s} 秒後（${fmtTime(targetAt)}）`;
+}
+
+function renderProactivePanel(): void {
+  const status = proactive.getStatus();
+  const lastProactive = proactive.getLastProactive();
+  const q = status.quietHours;
+  const qLabel = q.enabled
+    ? `${String(q.startHour).padStart(2, '0')}:00–${String(q.endHour).padStart(2, '0')}:00 ${q.timeZone}`
+    : `已關閉（${q.timeZone}）`;
+  const lines = [
+    `前景/連線：${status.activeSseClients > 0 ? '前景連線中（可觸發）' : '待命中（缺 Key / 背景 / 離線）'}`,
+    `排程狀態：${status.enabled ? (status.running ? '執行中' : '已啟用待啟動') : '已停用'}（allowSilence=${status.allowSilence}）`,
+    `免打擾：${qLabel}`,
+    `最後 Tick：${fmtTime(status.lastTickAt)}`,
+    status.lastSkipReason
+      ? `攔截 Gate：${status.lastSkipReason}${status.lastSkipDetail ? ` — ${status.lastSkipDetail}` : ''}`
+      : '攔截 Gate：無',
+    `連續未讀：${status.unansweredStreak} / ${status.maxUnansweredStreak}`,
+    `上次 [[SILENT]]：${status.lastTrigger?.silent ? '是' : '否'}${status.lastSilentAt ? `（${fmtTime(status.lastSilentAt)}）` : ''}`,
+    `預計下次觸發：${fmtCountdown(status.nextTriggerEstimateAt)}`,
+  ];
+  if (status.consecutiveFailures > 0) {
+    lines.push(`退避自癒：連續失敗 ${status.consecutiveFailures} 次，退避 ${status.currentBackoffMs} ms`);
+  }
+  if (status.incidents.length > 0) {
+    lines.push(`最近事故：${status.incidents[status.incidents.length - 1].message}`);
+  }
+  if (lastProactive) {
+    lines.push(`最近主動：#${lastProactive.eventId} · ${SOURCE_LABELS[lastProactive.source] || lastProactive.source}`);
+    lines.push(`觸發理由：${lastProactive.reason}`);
+  }
+  $('xProactive').textContent = lines.join('\n');
+}
+
 function renderXray(): void {
   const nb = session.getNotebook();
   $('mModel').textContent = lastTrace?.model || settings.model;
@@ -133,13 +236,20 @@ function renderXray(): void {
   $('xDiffAfter').textContent = lastDiff?.after || '尚無更新';
   $('xSystemPrompt').textContent = lastTrace?.systemPrompt || '送出訊息後顯示';
   $('xMessages').textContent = lastTrace ? JSON.stringify(lastTrace.messages, null, 2) : '[]';
+  renderProactivePanel();
 }
 
 function openSettings(): void {
+  const pStatus = proactive.getStatus();
   apiKeyInput.value = settings.apiKey;
   baseUrlInput.value = settings.baseUrl;
   modelInput.value = settings.model;
   effortSelect.value = settings.reasoningEffort;
+  proactiveEnabledInput.checked = pStatus.enabled;
+  quietEnabledInput.checked = pStatus.quietHours.enabled;
+  quietStartInput.value = String(pStatus.quietHours.startHour);
+  quietEndInput.value = String(pStatus.quietHours.endHour);
+  quietTzEl.textContent = pStatus.quietHours.timeZone;
   testResultEl.textContent = '';
   testResultEl.className = 'test-result';
   settingsModal.classList.add('open');
@@ -166,6 +276,8 @@ async function handleSend(): Promise<void> {
   }
 
   busy = true;
+  activityEpoch += 1;
+  proactive.notifyUserActivity();
   sendBtn.disabled = true;
   inputEl.value = '';
   autoResizeInput();
@@ -201,6 +313,7 @@ async function handleSend(): Promise<void> {
     showToast(`傳送失敗：${msg.slice(0, 90)}`, true);
   } finally {
     busy = false;
+    proactive.notifyUserActivity();
     sendBtn.disabled = false;
     inputEl.focus();
   }
@@ -308,6 +421,14 @@ $('settingsForm').addEventListener('submit', (e) => {
     reasoningEffort: (effortSelect.value as ReasoningEffort) || 'none',
   };
   saveSettings(storage, settings);
+  proactive.updateConfig({
+    enabled: proactiveEnabledInput.checked,
+    quietHours: {
+      enabled: quietEnabledInput.checked,
+      startHour: Math.max(0, Math.min(23, Number(quietStartInput.value) || 0)),
+      endHour: Math.max(0, Math.min(23, Number(quietEndInput.value) || 0)),
+    },
+  });
   session = createSession(session.getNotebook());
   updateHeaderStatus();
   renderHistory(false, false);
@@ -347,11 +468,26 @@ testConnBtn.addEventListener('click', async () => {
 });
 
 $('btnFlush').addEventListener('click', () => void handleFlush(false));
+$('btnProactiveTick').addEventListener('click', async () => {
+  const btn = $<HTMLButtonElement>('btnProactiveTick');
+  btn.disabled = true;
+  try {
+    const outcome = await proactive.tickOnce();
+    renderProactivePanel();
+    if (outcome.status === 'skipped') showToast(`已跳過：${outcome.reason}`);
+    else if (outcome.status === 'silent') showToast('Aibo 選擇先保持安靜（[[SILENT]]）');
+    else if (outcome.status === 'error') showToast(`主動觸發失敗：${outcome.message.slice(0, 60)}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
 $('btnResetChat').addEventListener('click', () => {
   if (history.length > 0 && !window.confirm('重開對話畫面？（活筆記本印象會保留）')) return;
+  activityEpoch += 1;
   history = [];
   lastTrace = null;
   session = createSession(session.getNotebook());
+  proactive.reset();
   saveHistory(storage, history);
   saveLastTrace(storage, null);
   renderHistory(false, false);
@@ -405,6 +541,8 @@ if ('serviceWorker' in navigator) {
 updateHeaderStatus();
 renderHistory(initialHasHistory, false);
 renderXray();
+proactive.start();
+window.setInterval(renderProactivePanel, 1000);
 if (window.innerWidth >= 960) {
   setXrayOpen(true);
 }

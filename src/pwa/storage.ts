@@ -1,6 +1,8 @@
 import { DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK, sanitizeNotebook } from '../core/notebook.js';
 import type { ChatTurn, NotebookDiff, TurnTrace } from '../core/types.js';
+import { DEFAULT_PROACTIVE_CONFIG, normalizeHour, resolveDefaultTimeZone } from '../proactive/gate.js';
+import type { ProactiveMetadata, ProactivePersistedRuntime } from '../proactive/types.js';
 
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high';
 
@@ -9,6 +11,21 @@ export interface PwaSettings {
   baseUrl: string;
   model: string;
   reasoningEffort: ReasoningEffort;
+}
+
+export type PwaChatTurn = ChatTurn & { proactive?: ProactiveMetadata };
+
+export interface PwaProactiveStorageData extends ProactivePersistedRuntime {
+  enabled: boolean;
+  idleThresholdMs: number;
+  allowSilence: boolean;
+  quietHours: {
+    enabled: boolean;
+    startHour: number;
+    endHour: number;
+    timeZone: string;
+  };
+  lastProactive: ProactiveMetadata | null;
 }
 
 export interface StorageLike {
@@ -21,7 +38,7 @@ export interface PwaBackupPayload {
   version: 1;
   exportedAt: string;
   notebook: string;
-  history: ChatTurn[];
+  history: PwaChatTurn[];
 }
 
 export const STORAGE_KEYS = {
@@ -30,11 +47,13 @@ export const STORAGE_KEYS = {
   history: 'newaibo.v1.history',
   lastTrace: 'newaibo.v1.lastTrace',
   lastDiff: 'newaibo.v1.lastDiff',
+  proactive: 'newaibo.v1.proactive',
 } as const;
 
 export const MAX_STORED_HISTORY = 120;
 
 const VALID_EFFORTS = new Set<string>(['none', 'low', 'medium', 'high']);
+const VALID_PROACTIVE_SOURCES = new Set<string>(['idle', 'curiosity', 'unfinished']);
 
 export function defaultSettings(): PwaSettings {
   return {
@@ -42,6 +61,26 @@ export function defaultSettings(): PwaSettings {
     baseUrl: DEFAULT_BASE_URL,
     model: DEFAULT_CHAT_MODEL,
     reasoningEffort: 'none',
+  };
+}
+
+export function defaultProactiveStorageData(now = Date.now()): PwaProactiveStorageData {
+  return {
+    enabled: DEFAULT_PROACTIVE_CONFIG.enabled,
+    idleThresholdMs: DEFAULT_PROACTIVE_CONFIG.idleThresholdMs,
+    allowSilence: DEFAULT_PROACTIVE_CONFIG.allowSilence,
+    quietHours: {
+      enabled: DEFAULT_PROACTIVE_CONFIG.quietHours.enabled !== false,
+      startHour: DEFAULT_PROACTIVE_CONFIG.quietHours.startHour,
+      endHour: DEFAULT_PROACTIVE_CONFIG.quietHours.endHour,
+      timeZone: DEFAULT_PROACTIVE_CONFIG.quietHours.timeZone || resolveDefaultTimeZone(),
+    },
+    lastActivityAt: now,
+    unansweredStreak: 0,
+    nextAllowedAt: 0,
+    lastTickAt: null,
+    lastSilentAt: null,
+    lastProactive: null,
   };
 }
 
@@ -54,22 +93,41 @@ function safeJsonParse<T>(raw: string | null): T | null {
   }
 }
 
-function sanitizeHistory(raw: unknown): ChatTurn[] {
+function sanitizeProactiveMeta(raw: unknown): ProactiveMetadata | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Partial<ProactiveMetadata>;
+  if (typeof obj.eventId !== 'number' || !VALID_PROACTIVE_SOURCES.has(String(obj.source))) {
+    return undefined;
+  }
+  return {
+    eventId: obj.eventId,
+    source: obj.source!,
+    reason: typeof obj.reason === 'string' ? obj.reason : '',
+    idleMinutes: typeof obj.idleMinutes === 'number' && Number.isFinite(obj.idleMinutes) ? obj.idleMinutes : 0,
+    curiosityId: typeof obj.curiosityId === 'string' ? obj.curiosityId : undefined,
+    createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
+  };
+}
+
+function sanitizeHistory(raw: unknown): PwaChatTurn[] {
   if (!Array.isArray(raw)) return [];
-  const out: ChatTurn[] = [];
+  const out: PwaChatTurn[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const obj = item as Partial<ChatTurn>;
+    const obj = item as Partial<PwaChatTurn>;
     if ((obj.role !== 'user' && obj.role !== 'assistant') || typeof obj.content !== 'string') {
       continue;
     }
     const content = obj.content.trim();
     if (!content) continue;
-    out.push({
+    const proactive = obj.role === 'assistant' ? sanitizeProactiveMeta(obj.proactive) : undefined;
+    const turn: PwaChatTurn = {
       role: obj.role,
       content,
       timestamp: typeof obj.timestamp === 'string' ? obj.timestamp : new Date().toISOString(),
-    });
+    };
+    if (proactive) turn.proactive = proactive;
+    out.push(turn);
   }
   return out.slice(-MAX_STORED_HISTORY);
 }
@@ -114,6 +172,46 @@ export function saveSettings(storage: StorageLike, settings: PwaSettings): void 
   );
 }
 
+export function loadProactiveStorage(storage: StorageLike, now = Date.now()): PwaProactiveStorageData {
+  const defaults = defaultProactiveStorageData(now);
+  const parsed = safeJsonParse<Partial<PwaProactiveStorageData>>(storage.getItem(STORAGE_KEYS.proactive));
+  if (!parsed || typeof parsed !== 'object') return defaults;
+  const q = parsed.quietHours && typeof parsed.quietHours === 'object' ? parsed.quietHours : undefined;
+  return {
+    enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : defaults.enabled,
+    idleThresholdMs:
+      typeof parsed.idleThresholdMs === 'number' && Number.isFinite(parsed.idleThresholdMs) && parsed.idleThresholdMs >= 0
+        ? parsed.idleThresholdMs
+        : defaults.idleThresholdMs,
+    allowSilence: typeof parsed.allowSilence === 'boolean' ? parsed.allowSilence : defaults.allowSilence,
+    quietHours: {
+      enabled: typeof q?.enabled === 'boolean' ? q.enabled : defaults.quietHours.enabled,
+      startHour: typeof q?.startHour === 'number' && Number.isFinite(q.startHour) ? normalizeHour(q.startHour) : defaults.quietHours.startHour,
+      endHour: typeof q?.endHour === 'number' && Number.isFinite(q.endHour) ? normalizeHour(q.endHour) : defaults.quietHours.endHour,
+      timeZone: typeof q?.timeZone === 'string' && q.timeZone.trim() ? q.timeZone.trim() : defaults.quietHours.timeZone,
+    },
+    lastActivityAt:
+      typeof parsed.lastActivityAt === 'number' && Number.isFinite(parsed.lastActivityAt)
+        ? parsed.lastActivityAt
+        : defaults.lastActivityAt,
+    unansweredStreak:
+      typeof parsed.unansweredStreak === 'number' && Number.isFinite(parsed.unansweredStreak) && parsed.unansweredStreak >= 0
+        ? Math.trunc(parsed.unansweredStreak)
+        : 0,
+    nextAllowedAt:
+      typeof parsed.nextAllowedAt === 'number' && Number.isFinite(parsed.nextAllowedAt) && parsed.nextAllowedAt >= 0
+        ? parsed.nextAllowedAt
+        : 0,
+    lastTickAt: typeof parsed.lastTickAt === 'number' && Number.isFinite(parsed.lastTickAt) ? parsed.lastTickAt : null,
+    lastSilentAt: typeof parsed.lastSilentAt === 'string' ? parsed.lastSilentAt : null,
+    lastProactive: sanitizeProactiveMeta(parsed.lastProactive) ?? null,
+  };
+}
+
+export function saveProactiveStorage(storage: StorageLike, data: PwaProactiveStorageData): void {
+  storage.setItem(STORAGE_KEYS.proactive, JSON.stringify(data));
+}
+
 export function loadNotebook(storage: StorageLike): string {
   const raw = storage.getItem(STORAGE_KEYS.notebook);
   if (!raw || !raw.trim()) return DEFAULT_NOTEBOOK;
@@ -126,11 +224,11 @@ export function saveNotebook(storage: StorageLike, notebook: string): string {
   return clean;
 }
 
-export function loadHistory(storage: StorageLike): ChatTurn[] {
+export function loadHistory(storage: StorageLike): PwaChatTurn[] {
   return sanitizeHistory(safeJsonParse<unknown>(storage.getItem(STORAGE_KEYS.history)));
 }
 
-export function saveHistory(storage: StorageLike, history: ChatTurn[]): void {
+export function saveHistory(storage: StorageLike, history: PwaChatTurn[]): void {
   storage.setItem(STORAGE_KEYS.history, JSON.stringify(history.slice(-MAX_STORED_HISTORY)));
 }
 
@@ -162,7 +260,7 @@ export function saveLastDiff(storage: StorageLike, diff: NotebookDiff | null): v
  * Exports notebook and conversation history as JSON.
  * Strictly omits API key and connection settings so backups are safe to share or archive.
  */
-export function exportBackupJson(data: { notebook: string; history: ChatTurn[] }): string {
+export function exportBackupJson(data: { notebook: string; history: PwaChatTurn[] }): string {
   const payload: PwaBackupPayload = {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -172,7 +270,7 @@ export function exportBackupJson(data: { notebook: string; history: ChatTurn[] }
   return JSON.stringify(payload, null, 2);
 }
 
-export function parseBackupJson(raw: string): { notebook: string; history: ChatTurn[] } {
+export function parseBackupJson(raw: string): { notebook: string; history: PwaChatTurn[] } {
   const parsed = JSON.parse(raw) as Partial<PwaBackupPayload>;
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('備份格式不正確：預期為 JSON 物件。');

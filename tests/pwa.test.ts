@@ -7,10 +7,12 @@ import {
   exportBackupJson,
   loadHistory,
   loadNotebook,
+  loadProactiveStorage,
   loadSettings,
   parseBackupJson,
   saveHistory,
   saveNotebook,
+  saveProactiveStorage,
   saveSettings,
   type StorageLike,
 } from '../src/pwa/storage.js';
@@ -39,7 +41,7 @@ afterEach(() => {
 });
 
 describe('PWA storage and backup', () => {
-  it('round-trips settings, notebook, and history cleanly', () => {
+  it('round-trips settings, notebook, history (with proactive meta), and proactive state cleanly', () => {
     const store = makeMemoryStorage();
     saveSettings(store, {
       apiKey: 'test-only-placeholder',
@@ -57,9 +59,38 @@ describe('PWA storage and backup', () => {
     saveNotebook(store, '## 對這人的印象\n愛喝無糖茶。');
     expect(loadNotebook(store)).toContain('愛喝無糖茶');
 
-    saveHistory(store, [{ role: 'user', content: '嗨', timestamp: '2026-12-22T00:00:00Z' }]);
-    expect(loadHistory(store)).toHaveLength(1);
-    expect(loadHistory(store)[0].content).toBe('嗨');
+    saveHistory(store, [
+      { role: 'user', content: '嗨', timestamp: '2026-12-22T00:00:00Z' },
+      {
+        role: 'assistant',
+        content: '剛想到你',
+        timestamp: '2026-12-22T01:00:00Z',
+        proactive: { eventId: 1, source: 'idle', reason: '靜默 60 分鐘', idleMinutes: 60, createdAt: '2026-12-22T01:00:00Z' },
+      },
+    ]);
+    const loadedHist = loadHistory(store);
+    expect(loadedHist).toHaveLength(2);
+    expect(loadedHist[0].content).toBe('嗨');
+    expect(loadedHist[1].proactive?.source).toBe('idle');
+
+    saveProactiveStorage(store, {
+      enabled: true,
+      idleThresholdMs: 30 * 60_000,
+      allowSilence: true,
+      quietHours: { enabled: false, startHour: 22, endHour: 7, timeZone: 'Asia/Taipei' },
+      lastActivityAt: 12345,
+      unansweredStreak: 1,
+      nextAllowedAt: 67890,
+      lastTickAt: 55555,
+      lastSilentAt: null,
+      lastProactive: null,
+    });
+    expect(loadProactiveStorage(store)).toMatchObject({
+      enabled: true,
+      unansweredStreak: 1,
+      nextAllowedAt: 67890,
+      quietHours: { enabled: false, startHour: 22, endHour: 7, timeZone: 'Asia/Taipei' },
+    });
   });
 
   it('exportBackupJson strictly omits API keys and parseBackupJson sanitizes notebook', () => {
@@ -88,7 +119,7 @@ describe('PWA storage and backup', () => {
 });
 
 describe('GitHub Pages static PWA build', () => {
-  it('bundles shared src/core engine without node builtins or secrets', async () => {
+  it('bundles shared src/core engine and proactive scheduler without node builtins or secrets', async () => {
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'newaibo-pages-'));
     tempDirs.push(outDir);
 
@@ -105,8 +136,9 @@ describe('GitHub Pages static PWA build', () => {
     }
 
     const bundle = fs.readFileSync(path.join(outDir, 'app.js'), 'utf8');
-    // Confirms src/core/persona.ts was genuinely bundled into browser app.js
+    // Confirms src/core/persona.ts and src/proactive/ were genuinely bundled into browser app.js
     expect(bundle).toContain('Aibo');
+    expect(bundle).toContain('quiet-hours');
     expect(bundle).not.toContain('from"node:fs"');
     expect(bundle).not.toContain('from"node:path"');
     expect(bundle).not.toContain('require("node:fs")');
@@ -116,6 +148,8 @@ describe('GitHub Pages static PWA build', () => {
     const html = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
     expect(html).toContain('./manifest.webmanifest');
     expect(html).toContain('./app.js');
+    expect(html).toContain('主動發話與排程狀態');
+    expect(html).toContain('cfgQuietEnabled');
     expect(checkSecretsInText(html, 'dist-pages/index.html').ok).toBe(true);
 
     const sw = fs.readFileSync(path.join(outDir, 'sw.js'), 'utf8');

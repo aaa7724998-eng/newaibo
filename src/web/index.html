@@ -172,6 +172,28 @@
       border-radius: 6px;
       padding: 6px 8px;
     }
+    .proactive-controls {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      align-items: center;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .proactive-controls label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+    .proactive-controls input[type="number"] {
+      width: 46px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 3px 5px;
+      font-size: 11.5px;
+    }
+    .proactive-actions { display: flex; gap: 6px; width: 100%; margin-top: 2px; }
     @media (max-width: 900px) {
       main { grid-template-columns: 1fr; }
       #xray { border-top: 1px solid var(--border); max-height: 45vh; }
@@ -208,6 +230,15 @@
       <section class="card">
         <h3>主動發話與 SSE 狀態</h3>
         <pre id="xProactive">連線中…</pre>
+        <div class="proactive-controls">
+          <label><input id="cfgProactiveEnabled" type="checkbox" checked />啟用主動</label>
+          <label><input id="cfgQuietEnabled" type="checkbox" checked />免打擾</label>
+          <label><input id="cfgQuietStart" type="number" min="0" max="23" value="23" />–<input id="cfgQuietEnd" type="number" min="0" max="23" value="8" /> 時</label>
+          <div class="proactive-actions">
+            <button id="btnApplyProactive" type="button">套用設定</button>
+            <button id="btnProactiveTick" type="button">手動測試 Tick</button>
+          </div>
+        </div>
       </section>
       <section class="card">
         <h3>目前活筆記本（notebook.md）</h3>
@@ -283,25 +314,60 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
+    function fmtTime(ts) {
+      if (!ts) return '尚未執行';
+      const d = new Date(ts);
+      return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleTimeString('zh-TW', { hour12: false });
+    }
+
+    function fmtCountdown(targetAt) {
+      if (!targetAt) return '無（排程停用或已達未讀上限）';
+      const diffSec = Math.ceil((targetAt - Date.now()) / 1000);
+      if (diffSec <= 0) return '已到期（等待下次 tick）';
+      const h = Math.floor(diffSec / 3600);
+      const m = Math.floor((diffSec % 3600) / 60);
+      const s = diffSec % 60;
+      if (h > 0) return `${h} 小時 ${m} 分 ${s} 秒後（${fmtTime(targetAt)}）`;
+      if (m > 0) return `${m} 分 ${s} 秒後（${fmtTime(targetAt)}）`;
+      return `${s} 秒後（${fmtTime(targetAt)}）`;
+    }
+
+    function syncProactiveControls(status) {
+      if (!status) return;
+      $('cfgProactiveEnabled').checked = Boolean(status.enabled);
+      if (status.quietHours) {
+        $('cfgQuietEnabled').checked = status.quietHours.enabled !== false;
+        $('cfgQuietStart').value = String(status.quietHours.startHour ?? 23);
+        $('cfgQuietEnd').value = String(status.quietHours.endHour ?? 8);
+      }
+    }
+
     function renderProactivePanel(lastProactive, status) {
       const lines = [`SSE 連線：${sseState}`];
-      if (lastProactive) {
-        lines.push(`本輪類型：主動發話（#${lastProactive.eventId}）`);
-        lines.push(`觸發來源：${SOURCE_LABELS[lastProactive.source] || lastProactive.source}`);
-        lines.push(`觸發理由：${lastProactive.reason}`);
-      } else {
-        lines.push('本輪類型：一般回覆');
-      }
       if (status) {
+        const q = status.quietHours;
+        const qLabel = q ? (q.enabled === false ? `已關閉（${q.timeZone}）` : `${String(q.startHour).padStart(2, '0')}:00–${String(q.endHour).padStart(2, '0')}:00 ${q.timeZone}`) : '未知';
+        lines.push(`排程狀態：${status.enabled ? (status.running ? '執行中' : '已啟用待啟動') : '已停用'}（allowSilence=${status.allowSilence}）`);
+        lines.push(`免打擾：${qLabel}`);
+        lines.push(`最後 Tick：${fmtTime(status.lastTickAt)}`);
+        if (status.lastSkipReason) {
+          lines.push(`攔截 Gate：${status.lastSkipReason}${status.lastSkipDetail ? ' — ' + status.lastSkipDetail : ''}`);
+        } else {
+          lines.push('攔截 Gate：無');
+        }
         lines.push(`連續未讀：${status.unansweredStreak} / ${status.maxUnansweredStreak}`);
-        if (status.lastSkipReason) lines.push(`最近跳過：${status.lastSkipReason}`);
+        lines.push(`上次 [[SILENT]]：${status.lastTrigger?.silent ? '是' : '否'}${status.lastSilentAt ? '（' + fmtTime(status.lastSilentAt) + '）' : ''}`);
+        lines.push(`預計下次觸發：${fmtCountdown(status.nextTriggerEstimateAt)}`);
         if (status.consecutiveFailures > 0) {
           lines.push(`退避自癒：連續失敗 ${status.consecutiveFailures} 次，退避 ${status.currentBackoffMs} ms`);
         }
         if (status.incidents && status.incidents.length > 0) {
-          const latest = status.incidents[status.incidents.length - 1];
-          lines.push(`最近事故：${latest.message}`);
+          lines.push(`最近事故：${status.incidents[status.incidents.length - 1].message}`);
         }
+      }
+      if (lastProactive) {
+        lines.push(`本輪類型：主動發話（#${lastProactive.eventId} · ${SOURCE_LABELS[lastProactive.source] || lastProactive.source}）`);
+        lines.push(`觸發理由：${lastProactive.reason}`);
       }
       $('xProactive').textContent = lines.join('\n');
     }
@@ -331,10 +397,22 @@
       renderProactivePanel(lastProactive, proactiveStatus);
     }
 
+    async function refreshProactiveStatus() {
+      try {
+        const res = await fetch('/api/proactive/status');
+        if (!res.ok) return;
+        const status = await res.json();
+        lastLoadedState = { ...(lastLoadedState || {}), proactiveStatus: status };
+        syncProactiveControls(status);
+        renderProactivePanel(lastLoadedState.lastProactive, status);
+      } catch { /* ignore transient network error */ }
+    }
+
     async function loadState() {
       const res = await fetch('/api/state');
       const data = await res.json();
       lastLoadedState = data;
+      syncProactiveControls(data.proactiveStatus);
       renderHistory(data.history);
       renderXray({
         model: data.model,
@@ -354,12 +432,20 @@
       const es = new EventSource('/api/events');
       es.onopen = () => {
         sseState = '已連線（即時接收主動發話）';
-        renderProactivePanel(lastLoadedState?.lastProactive, lastLoadedState?.proactiveStatus);
+        void refreshProactiveStatus();
       };
       es.onerror = () => {
         sseState = '重連中…';
         renderProactivePanel(lastLoadedState?.lastProactive, lastLoadedState?.proactiveStatus);
       };
+      es.addEventListener('status', (evt) => {
+        try {
+          const status = JSON.parse(evt.data);
+          lastLoadedState = { ...(lastLoadedState || {}), proactiveStatus: status };
+          syncProactiveControls(status);
+          renderProactivePanel(lastLoadedState.lastProactive, status);
+        } catch { /* ignore malformed frame */ }
+      });
       es.addEventListener('proactive', (evt) => {
         const payload = JSON.parse(evt.data);
         if (seenEventIds.has(payload.eventId)) return;
@@ -381,8 +467,60 @@
           lastProactive: payload.turn.proactive,
           proactiveStatus: lastLoadedState.proactiveStatus,
         });
+        void refreshProactiveStatus();
       });
     }
+
+    $('btnApplyProactive').addEventListener('click', async () => {
+      const btn = $('btnApplyProactive');
+      btn.disabled = true;
+      try {
+        const payload = {
+          enabled: $('cfgProactiveEnabled').checked,
+          quietHours: {
+            enabled: $('cfgQuietEnabled').checked,
+            startHour: Math.max(0, Math.min(23, Number($('cfgQuietStart').value) || 0)),
+            endHour: Math.max(0, Math.min(23, Number($('cfgQuietEnd').value) || 0)),
+          },
+        };
+        const res = await fetch('/api/proactive/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '更新失敗');
+        lastLoadedState = { ...(lastLoadedState || {}), proactiveStatus: data.status };
+        syncProactiveControls(data.status);
+        renderProactivePanel(lastLoadedState.lastProactive, data.status);
+      } catch (err) {
+        alert('錯誤：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('btnProactiveTick').addEventListener('click', async () => {
+      const btn = $('btnProactiveTick');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/proactive/tick', { method: 'POST' });
+        const data = await res.json();
+        lastLoadedState = { ...(lastLoadedState || {}), proactiveStatus: data.status };
+        renderProactivePanel(lastLoadedState.lastProactive, data.status);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void refreshProactiveStatus();
+    });
+    setInterval(() => {
+      if (lastLoadedState?.proactiveStatus) {
+        renderProactivePanel(lastLoadedState.lastProactive, lastLoadedState.proactiveStatus);
+      }
+    }, 1000);
 
     $('composer').addEventListener('submit', async (e) => {
       e.preventDefault();

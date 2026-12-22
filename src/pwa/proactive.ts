@@ -1,0 +1,187 @@
+import type { CompanionSession } from '../core/types.js';
+import { createProactiveScheduler } from '../proactive/scheduler.js';
+import type {
+  CuriositySource,
+  IncidentRecorder,
+  ProactiveConfigPatch,
+  ProactiveMetadata,
+  ProactiveSseEvent,
+  ProactiveStateSnapshot,
+  TickOutcome,
+} from '../proactive/types.js';
+import {
+  loadProactiveStorage,
+  saveProactiveStorage,
+  type PwaChatTurn,
+  type StorageLike,
+} from './storage.js';
+
+export interface PwaLifecycleTarget {
+  isVisible(): boolean;
+  isOnline(): boolean;
+  onVisibilityChange(cb: (visible: boolean) => void): () => void;
+  onFocus(cb: () => void): () => void;
+  onOnline(cb: () => void): () => void;
+}
+
+export function createBrowserLifecycleTarget(): PwaLifecycleTarget {
+  const isVisible = () =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible';
+  const isOnline = () =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+
+  return {
+    isVisible,
+    isOnline,
+    onVisibilityChange(cb) {
+      if (typeof document === 'undefined') return () => {};
+      const handler = () => cb(isVisible());
+      document.addEventListener('visibilitychange', handler);
+      return () => document.removeEventListener('visibilitychange', handler);
+    },
+    onFocus(cb) {
+      if (typeof window === 'undefined') return () => {};
+      window.addEventListener('focus', cb);
+      return () => window.removeEventListener('focus', cb);
+    },
+    onOnline(cb) {
+      if (typeof window === 'undefined') return () => {};
+      window.addEventListener('online', cb);
+      return () => window.removeEventListener('online', cb);
+    },
+  };
+}
+
+export interface PwaProactiveControllerOptions {
+  storage: StorageLike;
+  getSession: () => CompanionSession;
+  getHistory: () => PwaChatTurn[];
+  hasApiKey: () => boolean;
+  isUserInFlight: () => boolean;
+  getEpoch: () => number;
+  onProactiveTurn: (event: ProactiveSseEvent) => void;
+  onStatusChange?: (status: ProactiveStateSnapshot) => void;
+  curiositySource?: CuriositySource;
+  incidentRecorder?: IncidentRecorder;
+  lifecycle?: PwaLifecycleTarget;
+  configOverrides?: ProactiveConfigPatch;
+  now?: () => number;
+  random?: () => number;
+}
+
+export interface PwaProactiveController {
+  start(): void;
+  stop(): void;
+  tickOnce(): Promise<TickOutcome>;
+  wakeAndCheck(): Promise<TickOutcome>;
+  notifyUserActivity(at?: number): void;
+  reset(at?: number): void;
+  updateConfig(patch: ProactiveConfigPatch): ProactiveStateSnapshot;
+  getStatus(): ProactiveStateSnapshot;
+  getLastProactive(): ProactiveMetadata | null;
+  dispose(): void;
+}
+
+export function createPwaProactiveController(
+  opts: PwaProactiveControllerOptions,
+): PwaProactiveController {
+  const nowFn = opts.now ?? (() => Date.now());
+  const lifecycle = opts.lifecycle ?? createBrowserLifecycleTarget();
+  const persisted = loadProactiveStorage(opts.storage, nowFn());
+  let lastProactive: ProactiveMetadata | null = persisted.lastProactive;
+  let nextEventId = Math.max(
+    lastProactive?.eventId ?? 0,
+    ...opts.getHistory().map((t) => t.proactive?.eventId ?? 0),
+  );
+
+  const persistStatus = (status: ProactiveStateSnapshot) => {
+    saveProactiveStorage(opts.storage, {
+      enabled: status.enabled,
+      idleThresholdMs: status.idleThresholdMs,
+      allowSilence: status.allowSilence,
+      quietHours: status.quietHours,
+      lastActivityAt: status.lastActivityAt,
+      unansweredStreak: status.unansweredStreak,
+      nextAllowedAt: status.nextAllowedAt,
+      lastTickAt: status.lastTickAt,
+      lastSilentAt: status.lastSilentAt,
+      lastProactive,
+    });
+  };
+
+  const scheduler = createProactiveScheduler({
+    config: {
+      enabled: persisted.enabled,
+      idleThresholdMs: persisted.idleThresholdMs,
+      allowSilence: persisted.allowSilence,
+      quietHours: persisted.quietHours,
+      ...opts.configOverrides,
+    },
+    initialState: {
+      lastActivityAt: persisted.lastActivityAt,
+      unansweredStreak: persisted.unansweredStreak,
+      nextAllowedAt: persisted.nextAllowedAt,
+      lastTickAt: persisted.lastTickAt,
+      lastSilentAt: persisted.lastSilentAt,
+    },
+    curiositySource: opts.curiositySource,
+    incidentRecorder: opts.incidentRecorder,
+    now: nowFn,
+    random: opts.random,
+    getSession: opts.getSession,
+    getHistory: opts.getHistory,
+    getActiveSseClients: () => (opts.hasApiKey() && lifecycle.isOnline() && lifecycle.isVisible() ? 1 : 0),
+    isUserInFlight: opts.isUserInFlight,
+    getEpoch: opts.getEpoch,
+    onStatusChange: (status) => {
+      persistStatus(status);
+      opts.onStatusChange?.(status);
+    },
+    onProactiveMessage: (payload) => {
+      nextEventId += 1;
+      const meta: ProactiveMetadata = { ...payload.turn.proactive, eventId: nextEventId };
+      const event: ProactiveSseEvent = {
+        eventId: nextEventId,
+        turn: { ...payload.turn, proactive: meta },
+        trace: payload.trace,
+        notebook: payload.notebook,
+      };
+      lastProactive = meta;
+      opts.onProactiveTurn(event);
+      return event;
+    },
+  });
+
+  const wakeAndCheck = () => scheduler.tickOnce();
+  const unsubs: Array<() => void> = [
+    lifecycle.onVisibilityChange((visible) => {
+      if (visible) void wakeAndCheck();
+      else opts.onStatusChange?.(scheduler.getStatus());
+    }),
+    lifecycle.onFocus(() => {
+      void wakeAndCheck();
+    }),
+    lifecycle.onOnline(() => {
+      void wakeAndCheck();
+    }),
+  ];
+
+  return {
+    start: () => scheduler.start(),
+    stop: () => scheduler.stop(),
+    tickOnce: () => scheduler.tickOnce(),
+    wakeAndCheck,
+    notifyUserActivity: (at) => scheduler.notifyUserActivity(at),
+    reset: (at) => {
+      lastProactive = null;
+      scheduler.reset(at);
+    },
+    updateConfig: (patch) => scheduler.updateConfig(patch),
+    getStatus: () => scheduler.getStatus(),
+    getLastProactive: () => lastProactive,
+    dispose() {
+      scheduler.stop();
+      while (unsubs.length > 0) unsubs.pop()!();
+    },
+  };
+}

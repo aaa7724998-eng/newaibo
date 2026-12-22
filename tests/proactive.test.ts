@@ -44,6 +44,9 @@ describe('proactive Layer-1 hard gate (0 Token)', () => {
 
     const quiet = evaluateProactiveGate({ ...baseInput(), now: makeLocalTime(1, 0) });
     expect(quiet).toMatchObject({ allowed: false, skipReason: 'quiet-hours' });
+    if (!quiet.allowed) expect(quiet.detail).toContain('23:00–08:00');
+
+    expect(isWithinQuietHours(makeLocalTime(1, 0), { enabled: false, startHour: 23, endHour: 8 })).toBe(false);
   });
 
   it('enforces maxUnansweredStreak and cooldown + jitter', () => {

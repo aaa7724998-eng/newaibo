@@ -77,6 +77,16 @@ describe('web X-Ray server & SSE proactive push', () => {
     expect(html).toContain('Glass-Box');
     expect(html).toContain('主動發話與 SSE 狀態');
     expect(html).toContain("new EventSource('/api/events')");
+    expect(html).toContain('/api/proactive/config');
+    expect(html).toContain('btnProactiveTick');
+
+    expect(
+      (await fetch(`${base}/api/proactive/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quietHours: { startHour: 99 } }),
+      })).status,
+    ).toBe(400);
 
     expect(
       (await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: '   ' }) })).status,
