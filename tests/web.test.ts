@@ -26,7 +26,7 @@ async function startTestServer() {
             refineCount += 1;
             return `## 對這人的印象\n更新第${refineCount}次`;
           }
-          return '收到，阿圓在這裡。';
+          return '收到，Aibo 在這裡。';
         },
       }),
   });
@@ -61,7 +61,7 @@ describe('web X-Ray server', () => {
       reply: string;
       trace: { systemPromptChars: number; turnIndex: number };
     };
-    expect(chatData.reply).toBe('收到，阿圓在這裡。');
+    expect(chatData.reply).toBe('收到，Aibo 在這裡。');
     expect(chatData.trace.turnIndex).toBe(1);
     expect(chatData.trace.systemPromptChars).toBeGreaterThan(0);
 

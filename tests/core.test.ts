@@ -27,7 +27,7 @@ describe('prompt builder', () => {
     const built = buildPrompt(DEFAULT_PERSONA, DEFAULT_NOTEBOOK, turns);
     expect(built.systemPromptChars).toBe(built.systemPrompt.length);
     expect(built.systemPromptChars).toBeLessThanOrEqual(SYSTEM_PROMPT_MAX_CHARS);
-    expect(built.systemPrompt).toContain('阿圓');
+    expect(built.systemPrompt).toContain('Aibo');
     expect(built.messages[0].role).toBe('system');
     expect(built.messages.length).toBe(1 + SLIDING_WINDOW_MESSAGES);
     expect(built.messages[1].content).toBe('msg-9');

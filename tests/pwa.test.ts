@@ -106,7 +106,7 @@ describe('GitHub Pages static PWA build', () => {
 
     const bundle = fs.readFileSync(path.join(outDir, 'app.js'), 'utf8');
     // Confirms src/core/persona.ts was genuinely bundled into browser app.js
-    expect(bundle).toContain('阿圓');
+    expect(bundle).toContain('Aibo');
     expect(bundle).not.toContain('from"node:fs"');
     expect(bundle).not.toContain('from"node:path"');
     expect(bundle).not.toContain('require("node:fs")');

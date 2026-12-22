@@ -83,7 +83,7 @@ function renderHistory(showResumeDivider: boolean, typing = false): void {
     const empty = document.createElement('div');
     empty.className = 'empty';
     empty.innerHTML = settings.apiKey
-      ? '隨便丟一句話給阿圓吧。<br/><span>右上方可開啟 X-Ray 即時透視 Prompt 與活筆記本變化。</span>'
+      ? '隨便丟一句話給 Aibo 吧。<br/><span>右上方可開啟 X-Ray 即時透視 Prompt 與活筆記本變化。</span>'
       : '先點右上角「設定」填入你的 Gemini API Key，<br/><span>金鑰只會保存在這支手機的瀏覽器裡。</span>';
     messagesEl.appendChild(empty);
     return;
@@ -99,14 +99,14 @@ function renderHistory(showResumeDivider: boolean, typing = false): void {
   if (showResumeDivider && history.length > 0) {
     const divider = document.createElement('div');
     divider.className = 'resume-divider';
-    divider.textContent = '以上為先前本機紀錄 · 阿圓仍保有這份活筆記本印象';
+    divider.textContent = '以上為先前本機紀錄 · Aibo 仍保有這份活筆記本印象';
     messagesEl.appendChild(divider);
   }
 
   if (typing) {
     const dotWrap = document.createElement('div');
     dotWrap.className = 'bubble assistant typing';
-    dotWrap.setAttribute('aria-label', '阿圓正在輸入');
+    dotWrap.setAttribute('aria-label', 'Aibo 正在輸入');
     dotWrap.innerHTML = '<span></span><span></span><span></span>';
     messagesEl.appendChild(dotWrap);
   }

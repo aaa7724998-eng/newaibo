@@ -80,7 +80,7 @@ async function main(): Promise<void> {
       if (result.trace.notebookDiff.updated) {
         saveNotebookFile(NOTEBOOK_PATH, session.getNotebook());
       }
-      console.log(`阿圓 > ${result.reply}\n`);
+      console.log(`Aibo > ${result.reply}\n`);
     }
   } finally {
     rl.close();

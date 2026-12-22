@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCompanionEngineWithOptions } from '../src/core/chat.js';
-import type { LlmCaller } from '../src/core/llm.js';
+import { callChatCompletion, type LlmCaller } from '../src/core/llm.js';
 import { DEFAULT_NOTEBOOK, NOTEBOOK_MAX_CHARS, sanitizeNotebook } from '../src/core/notebook.js';
 import { SYSTEM_PROMPT_MAX_CHARS } from '../src/core/prompt.js';
 import type {
@@ -61,6 +61,7 @@ export interface SelfPlayOptions {
   idleTurn?: number;
   idleMinutes?: number;
   refineInterval?: number;
+  paceMs?: number;
   baseNotebook?: string;
   seedA?: string;
   seedB?: string;
@@ -489,8 +490,21 @@ export async function runSelfPlay(opts: SelfPlayOptions = {}): Promise<SelfPlayR
   const initialNotebookB = buildSeededNotebook(baseNotebook, opts.seedB ?? DEFAULT_SEED_B);
 
   const factory = opts.sessionFactory ?? defaultSessionFactory;
-  const callerA = opts.callerA ?? (dryRun ? makeDryRunCaller('A') : undefined);
-  const callerB = opts.callerB ?? (dryRun ? makeDryRunCaller('B') : undefined);
+  const paceMs = opts.paceMs ?? (dryRun ? 0 : Number(process.env.EVAL_PACE_MS ?? '0'));
+  let nextSlotAt = 0;
+  const wrapCaller = (base: LlmCaller): LlmCaller =>
+    paceMs > 0
+      ? async (cfg, msgs) => {
+          const wait = Math.max(0, nextSlotAt - Date.now());
+          nextSlotAt = Math.max(Date.now(), nextSlotAt) + paceMs;
+          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+          return base(cfg, msgs);
+        }
+      : base;
+  const baseCallerA = opts.callerA ?? (dryRun ? makeDryRunCaller('A') : callChatCompletion);
+  const baseCallerB = opts.callerB ?? (dryRun ? makeDryRunCaller('B') : callChatCompletion);
+  const callerA = wrapCaller(baseCallerA);
+  const callerB = wrapCaller(baseCallerB);
   const llmConfig =
     opts.llmConfig ?? (dryRun ? { apiKey: 'dry-run-key', model: 'stub-dry-run' } : undefined);
 
