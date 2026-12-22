@@ -4,16 +4,15 @@ import { callChatCompletion, type LlmCaller } from './llm.js';
 import type { ChatTurn, LlmMessage, LlmRoleConfig } from './types.js';
 
 export const NOTEBOOK_MAX_CHARS = 450;
+export const SELF_SECTION_HEADER = '## 我自己的近況與念頭';
+export const OTHER_SECTION_HEADER = '## 關於對方與我們的默契';
 
 export const DEFAULT_NOTEBOOK = [
-  '## 對這人的印象',
-  '剛開始變熟的朋友。',
+  SELF_SECTION_HEADER,
+  '剛來到這個角落，心情輕鬆好奇，還沒聊出什麼特別的念頭。',
   '',
-  '## 最近發生的事',
-  '暫時還沒聊到近況。',
-  '',
-  '## 記在心裡的小事',
-  '邊聊邊記。',
+  OTHER_SECTION_HEADER,
+  '剛認識對方，還不熟，邊聊邊感受彼此的步調。',
 ].join('\n');
 
 const CODE_FENCE_RE = /^```(?:markdown|md)?\s*\n?([\s\S]*?)\n?```$/i;
@@ -53,7 +52,8 @@ function formatRecentTurns(turns: ChatTurn[]): string {
 
 /**
  * Rewrites the single Markdown living notebook from old impression + recent conversation.
- * Replaces outdated/corrected facts cleanly and drops transient chatter.
+ * Maintains separate Self-Continuity and Selective Other-Modeling sections,
+ * migrates legacy 3-section notebooks cleanly, and overwrites outdated facts.
  */
 export async function refineNotebook(
   oldNotebook: string,
@@ -64,26 +64,26 @@ export async function refineNotebook(
   if (recentTurns.length === 0) return sanitizeNotebook(oldNotebook);
 
   const system = [
-    '你在整理自己腦海裡對一位朋友的隨手筆記。',
-    '請用台灣日常口語把舊筆記與剛剛這段對話整合成一份全新的精煉筆記，固定使用三個段落：',
-    '## 對這人的印象',
-    '## 最近發生的事',
-    '## 記在心裡的小事',
+    '你在整理自己腦海裡的雙主體活筆記本，供自己延續脈絡與記住對方重點。',
+    '請用台灣日常口語與極精簡短句，把舊筆記與剛剛的對話整合成兩個固定段落：',
+    SELF_SECTION_HEADER,
+    OTHER_SECTION_HEADER,
     '整理原則：',
-    '- 總字數控制在 280 字以內，以自然短句呈現，像朋友心裡的模糊印象。',
-    '- 對方如果講出新的近況或推翻舊習慣（例如搬家、換工作方式、改喝別的飲料），直接用最新狀態完整覆寫舊描述。',
-    '- 略過沒營養的寒暄，保留真正影響以後相處的細節與個性。',
-    '- 只輸出純 Markdown 筆記內容本身。',
+    `- ${SELF_SECTION_HEADER}（約佔 40%–50% 版面）：只記錄「我」自己說過的重要事情、萌生或延伸出的興趣與未完念頭，以及「我」的情緒與心境轉變，維持連貫自我脈絡，略過空泛心得。`,
+    `- ${OTHER_SECTION_HEADER}（約佔 50%–60% 版面）：採高顯著性選擇性保留，只用短句記下真正影響後續相處的「對方」細節、近況、互動節奏與彼此萌生的默契，濾掉無營養寒暄與過度腦補的形容詞。`,
+    '- 嚴格區分「我」與「對方」各自做過的事與偏好，避免混寫；若舊筆記是舊三段式格式，將仍有效的事實自然歸入這兩區。',
+    '- 對方如果講出新的近況或推翻舊習慣（例如搬家、換工作方式、改喝別的飲料），直接用最新狀態完整覆寫並刪除過時舊描述。',
+    '- 總字數控制在 360 字以內，呈現自然連貫短句，不含時間戳或 JSON 格式，只輸出純 Markdown 筆記內容本身。',
   ].join('\n');
 
   const user = [
-    '### 原本的隨手筆記',
+    '### 原本的活筆記本',
     oldNotebook.trim() || DEFAULT_NOTEBOOK,
     '',
     '### 剛剛聊的對話',
     formatRecentTurns(recentTurns),
     '',
-    '請直接輸出更新後的隨手筆記。',
+    '請直接輸出更新後的雙主體活筆記本。',
   ].join('\n');
 
   const messages: LlmMessage[] = [

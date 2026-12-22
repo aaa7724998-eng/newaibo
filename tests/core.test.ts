@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createCompanionEngineWithOptions } from '../src/core/chat.js';
-import { DEFAULT_NOTEBOOK, NOTEBOOK_MAX_CHARS, sanitizeNotebook } from '../src/core/notebook.js';
+import {
+  DEFAULT_NOTEBOOK,
+  NOTEBOOK_MAX_CHARS,
+  OTHER_SECTION_HEADER,
+  SELF_SECTION_HEADER,
+  refineNotebook,
+  sanitizeNotebook,
+} from '../src/core/notebook.js';
 import { DEFAULT_PERSONA } from '../src/core/persona.js';
 import {
   SLIDING_WINDOW_MESSAGES,
@@ -35,9 +42,39 @@ describe('prompt builder', () => {
 });
 
 describe('notebook sanitizer', () => {
+  it('defaults to Day-0 dual-subject notebook within budget', () => {
+    expect(DEFAULT_NOTEBOOK).toContain(SELF_SECTION_HEADER);
+    expect(DEFAULT_NOTEBOOK).toContain(OTHER_SECTION_HEADER);
+    expect(DEFAULT_NOTEBOOK).toContain('剛認識對方');
+    expect(DEFAULT_NOTEBOOK.length).toBeLessThanOrEqual(NOTEBOOK_MAX_CHARS);
+  });
+
+  it('instructs Self-Continuity and Selective Other-Modeling during refineNotebook', async () => {
+    let capturedSystem = '';
+    const out = await refineNotebook(
+      DEFAULT_NOTEBOOK,
+      [
+        { role: 'user', content: '我改喝燕麥拿鐵了', timestamp: '2026-12-22T00:00:00Z' },
+        { role: 'assistant', content: '我還是喜歡熱玄米茶', timestamp: '2026-12-22T00:00:05Z' },
+      ],
+      { apiKey: 'test', baseUrl: 'https://example.com', model: 'mock' },
+      async (_cfg, messages) => {
+        capturedSystem = messages[0].content;
+        return `${SELF_SECTION_HEADER}\n喜歡熱玄米茶。\n\n${OTHER_SECTION_HEADER}\n對方改喝燕麥拿鐵。`;
+      },
+    );
+    expect(capturedSystem).toContain('你在整理自己腦海裡');
+    expect(capturedSystem).toContain(SELF_SECTION_HEADER);
+    expect(capturedSystem).toContain(OTHER_SECTION_HEADER);
+    expect(capturedSystem).toContain('40%–50%');
+    expect(capturedSystem).toContain('50%–60%');
+    expect(out).toContain(SELF_SECTION_HEADER);
+    expect(out).toContain(OTHER_SECTION_HEADER);
+  });
+
   it('strips code fences and timestamps and caps at NOTEBOOK_MAX_CHARS', () => {
     const raw =
-      '```markdown\n## 對這人的印象\n2026-12-22T01:02:03Z [2026-12-22] 愛喝紅茶。\n' +
+      '```markdown\n## 我自己的近況與念頭\n2026-12-22T01:02:03Z [2026-12-22] 愛喝紅茶。\n' +
       '記得很多事情。'.repeat(80) +
       '\n```';
     const cleaned = sanitizeNotebook(raw);

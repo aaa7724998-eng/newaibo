@@ -18,6 +18,8 @@
 | 2 | 2026-12-22 | Round 1：修正 `notebook.ts` 保留長期背景事實並將筆記視角隔離於「對方」 | `src/core/notebook.ts` (4 lines changed in `refineNotebook`) | 1-1-2 (timeout @05; 數學已無法 ≥4/6) | 0 | ROLLBACK | 前 4 題：01=C, 02=T, 03=B, 04=T；單改筆記本重寫規則難以在短對話贏過 4/6，主體感瓶頸仍在 `persona.ts`（`靠腰` 46.7% 句首成癮）。同時補上 `eval/run-ab.ts` 並行與進度存檔避免 10 分鐘逾時。 |
 | 3 | 2026-12-22 | Round 2：移除 `persona.ts` 對 `靠腰` 的明確點名，改為依氣氛自由換語氣 | `src/core/persona.ts` (1 line changed) | 1-3-2 | C=0 / B=1 (`HF-DB-RECITE` @02) | ROLLBACK | 02=C（Baseline 觸發「我記得你超討厭那玩意兒的」HF-DB-RECITE，Candidate「有綠色那坨直接零分」極自然）；但拿掉具體台味口語錨點後 04/05/06 被評「語氣稍顯溫和／文青腔」。`consecutiveRollbacks=2`。 |
 | 4 | 2026-12-22 | Round 3：保留 `persona.ts` 第 9 行台味錨點，僅重寫第 13 行釐清筆記屬於「對方」並以默契調侃帶出 | `src/core/persona.ts` (line 13 only) | 0-0-5 (`06` hit 429) | C=0 (01–05) | ROLLBACK (CIRCUIT BREAKER) | `gemini-3.1-flash-lite-preview` 評完前 5 題皆 `tie`、0 Hard Fail，`06` 遭遇 Free Tier 429；數學上最多 1/6 勝無法達成 `>= 4/6`，且連 3 輪未勝出 → **觸發雙重熔斷停機**，已回復 `d3509ab` 基準核心引擎。 |
+| 5 | 2026-12-22 | Phase A Baseline：建立獨立雙 Aibo 自對弈基準 `eval/self-play.ts`（`gemini-3.1-flash-lite-preview`） | `package.json`, `eval/self-play.ts`, `tests/self-play.test.ts` (`a377284`) | self-play 18t | n/a | BASELINE | 抓出舊阿圓三大缺陷：(1) 筆記混寫雙方偏好（`self=0, other=0`，A 誤把玄米茶改寫成 B 的紅茶）且第 5 輪就喊「深夜靈魂伴侶」；(2) 平均 `210.3` 字／則過長；(3) 冷淡擾動 Turn 11 追問 2 題（`graceful=false`），`idleApi=false`。 |
+| 6 | 2026-12-22 | Phase B1：僅升級 `src/core/notebook.ts` 為雙主體活筆記本（`Self` 40–50% + `Selective Other` 50–60%） | `src/core/notebook.ts`, `tests/core.test.ts` | self-play 18t + audit 6/6 | S6 ok (`326/450`) | PASS (B1) | 雙區極平衡（A: `362/450`, self=0.44/other=0.56；B: `328/450`, self=0.51/other=0.49），完全消除玄米茶／紅茶視角混寫；冷淡回應 Turn 9/11 皆 `graceful=true`（avg `64.5` 字）；情境 06 舊三段無縫遷移並覆寫台中／燕麥拿鐵。待 B2 修正長篇旁白與老友先驗。 |
 
 ---
 
