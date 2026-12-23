@@ -1,5 +1,5 @@
 import { createEndogenousProducer, createPublicFeedProducer, DEFAULT_FEED_CONFIG } from './producers.js';
-import { createCuriosityQueue, createMemoryCuriosityStore } from './queue.js';
+import { createCuriosityQueue, createMemoryCuriosityStore, normalizeFingerprint } from './queue.js';
 import type {
   CuriosityFeedConfig,
   CuriosityManager,
@@ -92,6 +92,29 @@ export function createCuriosityManager(opts: CuriosityManagerOptions): Curiosity
     peekFresh: (now) => queue.peekFresh(now),
     markConsumed: (id, now) => queue.markConsumed?.(id, now),
     getStatus,
+    pushSensoryThought(text: string, topicTag: string, ttlMs = 10 * 60_000): boolean {
+      const clean = text.trim();
+      const tag = topicTag.trim();
+      if (!clean || !tag || /\[OS\]/i.test(clean)) return false;
+      const now = nowFn();
+      const clampedTtl = Math.max(60_000, Math.min(ttlMs, 30 * 60_000));
+      return (
+        queue.enqueue(
+          [
+            {
+              id: `sensory-${now}-${tag}`,
+              text: clean,
+              topicTag: tag,
+              fingerprint: normalizeFingerprint(clean),
+              sourceKind: 'endogenous',
+              createdAt: now,
+              expiresAt: now + clampedTtl,
+            },
+          ],
+          now,
+        ) > 0
+      );
+    },
     updateFeedConfig(patch: Partial<CuriosityFeedConfig>): CuriosityStatusSnapshot {
       if (patch.enabled !== undefined) feedConfig.enabled = patch.enabled;
       if (patch.urls !== undefined) feedConfig.urls = [...patch.urls];

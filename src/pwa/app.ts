@@ -3,7 +3,9 @@ import { callChatCompletion, DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../cor
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
 import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
+import { createStageInteractions, DAILY_TREATS } from '../stage/interactions.js';
 import { createLive2DController } from '../stage/live2d-controller.js';
+import { createParticleLayer } from '../stage/particles.js';
 import { createPwaProactiveController } from './proactive.js';
 import {
   exportBackupJson,
@@ -612,10 +614,64 @@ const room = createCozyRoomController({
 });
 room.mount();
 
-const live2d = createLive2DController({ host: $('stageHost') });
+const stageHost = $('stageHost');
+const whisperEl = $('roomWhisper');
+const treatPopout = $('treatPopout');
+const treatBtn = $('btnToggleTreats');
+let whisperTimer: number | null = null;
+
+function showWhisper(text: string): void {
+  whisperEl.textContent = text;
+  whisperEl.classList.add('show');
+  if (whisperTimer !== null) window.clearTimeout(whisperTimer);
+  whisperTimer = window.setTimeout(() => whisperEl.classList.remove('show'), 3200);
+}
+
+const live2d = createLive2DController({ host: stageHost });
 void live2d.mount();
 
-(window as unknown as { __stageDebug?: unknown }).__stageDebug = { room, live2d };
+const particles = createParticleLayer({ host: $('particleLayer') });
+const interactions = createStageInteractions({
+  host: stageHost,
+  live2d,
+  particles,
+  onInteraction: (ev) => showWhisper(ev.whisper),
+  onSensoryThought: (thought) => {
+    const accepted = proactive.pushSensoryThought(thought.text, thought.topicTag, thought.ttlMs);
+    if (accepted) renderProactivePanel();
+  },
+});
+
+const closeTreatTray = () => {
+  treatPopout.classList.remove('open');
+  treatBtn.classList.remove('active');
+};
+for (const treat of DAILY_TREATS) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'room-treat-pill';
+  btn.dataset.treatId = treat.id;
+  btn.textContent = `${treat.emoji} ${treat.label}`;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    interactions.feed(treat.id);
+    closeTreatTray();
+  });
+  treatPopout.appendChild(btn);
+}
+$('btnQuickPat').addEventListener('click', (e) => {
+  e.stopPropagation();
+  interactions.triggerZone('head-pat', 50, 24);
+  closeTreatTray();
+});
+treatBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const open = treatPopout.classList.toggle('open');
+  treatBtn.classList.toggle('active', open);
+});
+document.addEventListener('click', closeTreatTray);
+
+(window as unknown as { __stageDebug?: unknown }).__stageDebug = { room, live2d, particles, interactions };
 
 // Initial render (default: Room Companion Mode, drawers closed)
 updateHeaderStatus();

@@ -321,6 +321,26 @@ export function createWebServer(opts: WebServerOptions = {}) {
         return;
       }
 
+      if (method === 'GET' && urlPath === '/stage/particles.js') {
+        const code = await bundleStageModule('particles.ts');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(code);
+        return;
+      }
+
+      if (method === 'GET' && urlPath === '/stage/interactions.js') {
+        const code = await bundleStageModule('interactions.ts');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(code);
+        return;
+      }
+
       if ((method === 'GET' || method === 'HEAD') && servePublicAsset(urlPath, method, res)) {
         return;
       }
@@ -372,6 +392,31 @@ export function createWebServer(opts: WebServerOptions = {}) {
         const curiosityStatus = curiosityManager ? await curiosityManager.refresh(true) : null;
         broadcastSseStatus(scheduler.getStatus());
         sendJson(res, 200, { curiosityStatus, status: attachCuriosity(scheduler.getStatus()) });
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/curiosity/sensory') {
+        let body: { text?: unknown; topicTag?: unknown; ttlMs?: unknown };
+        try {
+          body = await readJsonBody<{ text?: unknown; topicTag?: unknown; ttlMs?: unknown }>(req);
+        } catch {
+          sendJson(res, 400, { error: 'Invalid JSON body.' });
+          return;
+        }
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        const topicTag = typeof body.topicTag === 'string' ? body.topicTag.trim() : '';
+        if (!text || !topicTag) {
+          sendJson(res, 400, { error: 'Fields "text" and "topicTag" must be non-empty strings.' });
+          return;
+        }
+        if (/\[OS\]/i.test(text)) {
+          sendJson(res, 400, { error: 'Sensory thoughts must not contain [OS] tags.' });
+          return;
+        }
+        const ttlMs = typeof body.ttlMs === 'number' && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined;
+        const accepted = curiosityManager ? curiosityManager.pushSensoryThought(text, topicTag, ttlMs) : false;
+        if (accepted) broadcastSseStatus(scheduler.getStatus());
+        sendJson(res, 200, { accepted, curiosityStatus: getCuriosityStatus() });
         return;
       }
 

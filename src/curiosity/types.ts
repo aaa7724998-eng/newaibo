@@ -57,5 +57,6 @@ export interface CuriosityStatusSnapshot {
 export interface CuriosityManager extends CuriositySource {
   refresh(force?: boolean): Promise<CuriosityStatusSnapshot>;
   updateFeedConfig(patch: Partial<CuriosityFeedConfig>): CuriosityStatusSnapshot;
+  pushSensoryThought(text: string, topicTag: string, ttlMs?: number): boolean;
   getStatus(now?: number): CuriosityStatusSnapshot;
 }

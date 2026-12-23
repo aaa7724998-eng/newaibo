@@ -78,6 +78,7 @@ export interface PwaProactiveController {
   tickOnce(): Promise<TickOutcome>;
   wakeAndCheck(): Promise<TickOutcome>;
   refreshCuriosity(force?: boolean): Promise<CuriosityStatusSnapshot | null>;
+  pushSensoryThought(text: string, topicTag: string, ttlMs?: number): boolean;
   getCuriosityStatus(): CuriosityStatusSnapshot | null;
   notifyUserActivity(at?: number): void;
   reset(at?: number): void;
@@ -197,6 +198,12 @@ export function createPwaProactiveController(
     tickOnce: () => scheduler.tickOnce(),
     wakeAndCheck,
     refreshCuriosity,
+    pushSensoryThought: (text, topicTag, ttlMs) => {
+      if (!curiosityManager) return false;
+      const accepted = curiosityManager.pushSensoryThought(text, topicTag, ttlMs);
+      if (accepted) opts.onStatusChange?.(scheduler.getStatus());
+      return accepted;
+    },
     getCuriosityStatus: () => (curiosityManager ? curiosityManager.getStatus(nowFn()) : null),
     notifyUserActivity: (at) => scheduler.notifyUserActivity(at),
     reset: (at) => {

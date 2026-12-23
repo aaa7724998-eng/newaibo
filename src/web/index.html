@@ -29,6 +29,23 @@
 
     <div class="room-live2d-zone">
       <div id="stageHost" aria-label="Aibo Live2D 舞台"></div>
+      <div id="particleLayer" class="stage-particle-layer" aria-hidden="true"></div>
+    </div>
+
+    <div id="roomWhisper" class="room-whisper-pill" role="status" aria-live="polite"></div>
+
+    <div id="sideOrbs" class="room-side-orbs" aria-label="親密互動與小物">
+      <button id="btnQuickPat" class="room-action-orb" type="button" title="摸摸頭" aria-label="摸摸頭">
+        <span class="orb-ico">🤍</span>
+        <span>摸頭</span>
+      </button>
+      <div class="room-orb-cluster">
+        <div id="treatPopout" class="room-treat-popout" role="menu" aria-label="選擇日常小物"></div>
+        <button id="btnToggleTreats" class="room-action-orb" type="button" title="日常小物" aria-label="展開日常小物托盤">
+          <span class="orb-ico">🍵</span>
+          <span>小物</span>
+        </button>
+      </div>
     </div>
 
     <section id="roomLatestOverlay" class="room-latest-card" aria-live="polite">
@@ -478,8 +495,24 @@
   <script type="module">
     import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from './stage/cozy-room.js';
     import { createLive2DController } from './stage/live2d-controller.js';
+    import { createParticleLayer } from './stage/particles.js';
+    import { createStageInteractions, DAILY_TREATS } from './stage/interactions.js';
 
     const atmBadge = document.getElementById('roomAtmBadge');
+    const stageHost = document.getElementById('stageHost');
+    const whisperEl = document.getElementById('roomWhisper');
+    const treatPopout = document.getElementById('treatPopout');
+    const treatBtn = document.getElementById('btnToggleTreats');
+    let whisperTimer = null;
+
+    const showWhisper = (text) => {
+      if (!whisperEl) return;
+      whisperEl.textContent = text;
+      whisperEl.classList.add('show');
+      if (whisperTimer) clearTimeout(whisperTimer);
+      whisperTimer = setTimeout(() => whisperEl.classList.remove('show'), 3200);
+    };
+
     const override = parseRoomAtmosphere(new URLSearchParams(window.location.search).get('room'));
     const room = createCozyRoomController({
       host: document.getElementById('roomBackdropHost'),
@@ -490,10 +523,54 @@
     });
     room.mount();
 
-    const live2d = createLive2DController({ host: document.getElementById('stageHost') });
+    const live2d = createLive2DController({ host: stageHost });
     void live2d.mount();
 
-    window.__stageDebug = { room, live2d };
+    const particles = createParticleLayer({ host: document.getElementById('particleLayer') });
+    const interactions = createStageInteractions({
+      host: stageHost,
+      live2d,
+      particles,
+      onInteraction: (ev) => showWhisper(ev.whisper),
+      onSensoryThought: (thought) => {
+        void fetch('/api/curiosity/sensory', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(thought),
+        }).catch(() => {});
+      },
+    });
+
+    const closeTreatTray = () => {
+      treatPopout?.classList.remove('open');
+      treatBtn?.classList.remove('active');
+    };
+    for (const treat of DAILY_TREATS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'room-treat-pill';
+      btn.dataset.treatId = treat.id;
+      btn.textContent = `${treat.emoji} ${treat.label}`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        interactions.feed(treat.id);
+        closeTreatTray();
+      });
+      treatPopout?.appendChild(btn);
+    }
+    document.getElementById('btnQuickPat')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      interactions.triggerZone('head-pat', 50, 24);
+      closeTreatTray();
+    });
+    treatBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = treatPopout?.classList.toggle('open');
+      treatBtn.classList.toggle('active', Boolean(open));
+    });
+    document.addEventListener('click', closeTreatTray);
+
+    window.__stageDebug = { room, live2d, particles, interactions };
   </script>
 </body>
 </html>

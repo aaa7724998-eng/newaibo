@@ -37,6 +37,23 @@
 
     <div class="room-live2d-zone">
       <div id="stageHost" aria-label="Aibo Live2D 舞台"></div>
+      <div id="particleLayer" class="stage-particle-layer" aria-hidden="true"></div>
+    </div>
+
+    <div id="roomWhisper" class="room-whisper-pill" role="status" aria-live="polite"></div>
+
+    <div id="sideOrbs" class="room-side-orbs" aria-label="親密互動與小物">
+      <button id="btnQuickPat" class="room-action-orb" type="button" title="摸摸頭" aria-label="摸摸頭">
+        <span class="orb-ico">🤍</span>
+        <span>摸頭</span>
+      </button>
+      <div class="room-orb-cluster">
+        <div id="treatPopout" class="room-treat-popout" role="menu" aria-label="選擇日常小物"></div>
+        <button id="btnToggleTreats" class="room-action-orb" type="button" title="日常小物" aria-label="展開日常小物托盤">
+          <span class="orb-ico">🍵</span>
+          <span>小物</span>
+        </button>
+      </div>
     </div>
 
     <section id="roomLatestOverlay" class="room-latest-card" aria-live="polite">
