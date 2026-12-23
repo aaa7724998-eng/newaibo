@@ -6,6 +6,9 @@ import { AFFECT_EMOTIONS, AFFECT_LABELS, inferAffect } from '../stage/affect.js'
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
 import { createExpressionBlender, type ExpressionBlenderSnapshot } from '../stage/expression-blender.js';
 import { createStageInteractions, DAILY_TREATS } from '../stage/interactions.js';
+import { createAmbientCollector } from '../ambient/collector.js';
+import type { OptionalAmbientLayer } from '../ambient/types.js';
+import { createAmbientBridge } from '../native/ambient-bridge.js';
 import { createNativeBridge } from '../native/bridge.js';
 import { createLive2DController } from '../stage/live2d-controller.js';
 import { createParticleLayer } from '../stage/particles.js';
@@ -57,6 +60,13 @@ const kaDeviceInfo = $('kaDeviceInfo');
 const kaNotifStatus = $('kaNotifStatus');
 const kaBatteryStatus = $('kaBatteryStatus');
 const kaDndStatus = $('kaDndStatus');
+const ambWeatherInput = $<HTMLInputElement>('cfgAmbWeather');
+const ambHealthInput = $<HTMLInputElement>('cfgAmbHealth');
+const ambCalendarInput = $<HTMLInputElement>('cfgAmbCalendar');
+const ambWeatherStatus = $('ambWeatherStatus');
+const ambHealthStatus = $('ambHealthStatus');
+const ambCalendarStatus = $('ambCalendarStatus');
+const ambSnapshotSummary = $('ambSnapshotSummary');
 const proactiveEnabledInput = $<HTMLInputElement>('cfgProactiveEnabled');
 const quietEnabledInput = $<HTMLInputElement>('cfgQuietEnabled');
 const quietStartInput = $<HTMLInputElement>('cfgQuietStart');
@@ -70,6 +80,8 @@ const toastEl = $('toast');
 
 const storage = window.localStorage;
 const native = createNativeBridge();
+const ambientBridge = createAmbientBridge();
+const ambientCollector = createAmbientCollector({ storage, bridge: ambientBridge });
 let devicePrefs: PwaDevicePrefs = loadDevicePrefs(storage);
 let settings: PwaSettings = loadSettings(storage);
 let history: PwaChatTurn[] = loadHistory(storage);
@@ -388,6 +400,31 @@ async function drainPendingNativeProactive(): Promise<void> {
   showToast(`收到 ${pending.length} 則 Aibo 背景訊息`);
 }
 
+function ambientBadgeLabel(enabled: boolean, perm: string): { ok: boolean; text: string } {
+  if (perm === 'native-only') return { ok: false, text: '僅 Android App' };
+  if (perm === 'unavailable') return { ok: false, text: '裝置不支援' };
+  if (!enabled) return { ok: false, text: perm === 'denied' ? '未授權' : '未啟用' };
+  return perm === 'granted' ? { ok: true, text: '已啟用' } : { ok: false, text: '待授權' };
+}
+
+async function refreshAmbientCard(): Promise<void> {
+  await ambientCollector.refreshPermissions();
+  const st = ambientCollector.getState();
+  ambWeatherInput.checked = st.config.weatherEnabled;
+  ambHealthInput.checked = st.config.healthEnabled;
+  ambCalendarInput.checked = st.config.calendarEnabled;
+  const wB = ambientBadgeLabel(st.config.weatherEnabled, st.permissions.weather);
+  const hB = ambientBadgeLabel(st.config.healthEnabled, st.permissions.health);
+  const cB = ambientBadgeLabel(st.config.calendarEnabled, st.permissions.calendar);
+  setBadge(ambWeatherStatus, wB.ok, wB.text, wB.text);
+  setBadge(ambHealthStatus, hB.ok, hB.text, hB.text);
+  setBadge(ambCalendarStatus, cB.ok, cB.text, cB.text);
+  const latest = st.latestSnapshot;
+  ambSnapshotSummary.textContent = latest
+    ? `本機快取：${st.historyCount} 筆（24h 自動清理）· 最近更新：${fmtTime(latest.capturedAtMs)} · 時段：${latest.base.period}${latest.base.batteryPercent !== null ? ` · 電量：${latest.base.batteryPercent}%` : ''}`
+    : '尚無本機快照（所有資料僅留存本機 24 小時）';
+}
+
 function openSettings(): void {
   const pStatus = proactive.getStatus();
   apiKeyInput.value = settings.apiKey;
@@ -404,6 +441,7 @@ function openSettings(): void {
   testResultEl.textContent = '';
   testResultEl.className = 'test-result';
   void refreshKeepAliveCard();
+  void refreshAmbientCard();
   settingsModal.classList.add('open');
 }
 
@@ -881,6 +919,36 @@ $('btnKaTestPush').addEventListener('click', async () => {
 });
 $('btnKaRefresh').addEventListener('click', () => void refreshKeepAliveCard());
 
+const bindAmbientToggle = (input: HTMLInputElement, layer: OptionalAmbientLayer, label: string) => {
+  input.addEventListener('change', async () => {
+    input.disabled = true;
+    try {
+      const res = await ambientCollector.setLayerEnabled(layer, input.checked);
+      input.checked = res.enabled;
+      if (res.permission === 'native-only') showToast(`${label}僅於 Android App 支援`, true);
+      else if (res.permission === 'unavailable') showToast(`${label}目前裝置不可用`, true);
+      else if (res.permission === 'denied' && !res.enabled) showToast(`${label}未獲授權，維持停用`);
+      else showToast(res.enabled ? `已啟用${label}` : `已停用${label}`);
+      await refreshAmbientCard();
+    } finally {
+      input.disabled = false;
+    }
+  });
+};
+bindAmbientToggle(ambWeatherInput, 'weather', '環境天氣');
+bindAmbientToggle(ambHealthInput, 'health', '睡眠與步數');
+bindAmbientToggle(ambCalendarInput, 'calendar', '忙碌防打擾');
+$('btnAmbRefresh').addEventListener('click', async () => {
+  await ambientCollector.collect({ force: true });
+  await refreshAmbientCard();
+  showToast('已更新本機情境快照');
+});
+$('btnAmbClear').addEventListener('click', () => {
+  ambientCollector.clearLocalData();
+  void refreshAmbientCard();
+  showToast('已清除本機 24h 情境紀錄');
+});
+
 window.addEventListener('aibo:open-proactive', () => {
   void drainPendingNativeProactive();
   setActiveDrawer('chat');
@@ -895,12 +963,13 @@ native.onAppStateChange((isActive) => {
     room.refresh();
     live2d.resume();
     void drainPendingNativeProactive();
+    void ambientCollector.collect();
     void proactive.wakeAndCheck();
   }
 });
 
 (window as unknown as { __stageDebug?: unknown }).__stageDebug = {
-  room, live2d, particles, interactions, blender, inferAffect, native,
+  room, live2d, particles, interactions, blender, inferAffect, native, ambientCollector,
 };
 
 async function bootstrapNativeState(): Promise<void> {
@@ -924,6 +993,7 @@ async function bootstrapNativeState(): Promise<void> {
   await drainPendingNativeProactive();
   await syncNativeProactive();
   await refreshKeepAliveCard();
+  await refreshAmbientCard();
 }
 
 // Initial render (default: Room Companion Mode, drawers closed)
@@ -931,5 +1001,6 @@ updateHeaderStatus();
 renderHistory(initialHasHistory, false);
 renderXray();
 proactive.start();
+void ambientCollector.collect();
 void bootstrapNativeState();
 window.setInterval(renderProactivePanel, 1000);

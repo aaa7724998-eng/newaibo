@@ -195,6 +195,28 @@
           <button id="btnKaRefresh" type="button">重新健檢</button>
         </div>
       </div>
+      <div id="ambientSettingsCard" class="keepalive-card">
+        <div class="keepalive-title">本地情境感知（漸進授權）</div>
+        <div class="keepalive-sub">所有資料僅存本機並於 24 小時後自動清理；不讀行事曆標題／內文、不用精準 GPS、拒絕授權仍可正常使用。</div>
+        <div class="keepalive-row"><span>基礎節律／電量／勿擾</span><span class="keepalive-badge ok">預設啟用</span></div>
+        <div class="keepalive-row">
+          <label class="toggle-row"><input id="cfgAmbWeather" type="checkbox" />環境天氣（僅粗略定位）</label>
+          <span id="ambWeatherStatus" class="keepalive-badge warn">未啟用</span>
+        </div>
+        <div class="keepalive-row">
+          <label class="toggle-row"><input id="cfgAmbHealth" type="checkbox" />睡眠與步數（Health Connect 唯讀）</label>
+          <span id="ambHealthStatus" class="keepalive-badge warn">未啟用</span>
+        </div>
+        <div class="keepalive-row">
+          <label class="toggle-row"><input id="cfgAmbCalendar" type="checkbox" />忙碌防打擾（只讀忙碌狀態，不讀標題）</label>
+          <span id="ambCalendarStatus" class="keepalive-badge warn">未啟用</span>
+        </div>
+        <div id="ambSnapshotSummary" class="keepalive-sub">尚無本機快照</div>
+        <div class="keepalive-actions">
+          <button id="btnAmbRefresh" type="button">更新快照</button>
+          <button id="btnAmbClear" type="button">清除 24h 紀錄</button>
+        </div>
+      </div>
       <div id="testResult" class="test-result"></div>
       <div class="modal-footer">
         <button id="btnTestConn" type="button">測試連線</button>

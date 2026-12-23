@@ -38,6 +38,8 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(AiboDevicePlugin::class.java)
         registerPlugin(AiboProactivePlugin::class.java)
+        registerPlugin(AiboAmbientPlugin::class.java)
+        registerPlugin(AiboHealthPlugin::class.java)
         super.onCreate(savedInstanceState)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
