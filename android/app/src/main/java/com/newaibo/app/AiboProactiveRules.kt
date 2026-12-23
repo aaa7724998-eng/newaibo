@@ -19,6 +19,7 @@ data class BgGateInput(
     val idleThresholdMs: Long,
     val slot: String,
     val isTest: Boolean = false,
+    val calendarBusy: Boolean = false,
 )
 
 data class BgGateDecision(
@@ -73,6 +74,7 @@ object AiboProactiveRules {
             if (!input.enabled) return BgGateDecision(false, "disabled")
             if (!input.hasApiKey) return BgGateDecision(false, "no-api-key")
             if (input.dndActive) return BgGateDecision(false, "system-dnd")
+            if (input.calendarBusy) return BgGateDecision(false, "calendar-busy")
             if (isWithinQuietHours(input.currentHour, input.quietEnabled, input.quietStartHour, input.quietEndHour)) {
                 return BgGateDecision(false, "quiet-hours")
             }

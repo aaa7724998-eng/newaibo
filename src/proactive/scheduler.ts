@@ -27,6 +27,7 @@ export interface ProactiveSchedulerOptions {
   onStatusChange?: (status: ProactiveStateSnapshot) => void;
   curiositySource?: CuriositySource;
   incidentRecorder?: IncidentRecorder;
+  getAmbientSilence?: () => { systemDnd?: boolean; calendarBusy?: boolean };
   now?: () => number;
   random?: () => number;
 }
@@ -66,6 +67,7 @@ export function createProactiveScheduler(opts: ProactiveSchedulerOptions): Proac
   const makeGateInput = (now: number) => ({
     now, config, activeSseClients: opts.getActiveSseClients(), userInFlight: opts.isUserInFlight(),
     unansweredStreak, nextAllowedAt, lastActivityAt, history: opts.getHistory(), curiosityThought: curiosity.peekFresh(now),
+    ...(opts.getAmbientSilence?.() ?? {}),
   });
   function getStatus(): ProactiveStateSnapshot {
     const now = nowFn();

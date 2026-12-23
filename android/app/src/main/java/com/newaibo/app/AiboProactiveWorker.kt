@@ -46,6 +46,15 @@ class AiboProactiveWorker(
 
         val (apiKey, _) = AiboSecretStore.loadApiKey(applicationContext)
         val dndActive = isDndActive(applicationContext)
+        val calendarBusy = if (
+            prefs.getBoolean("calendarEnabled", false) &&
+            AiboCalendarHelper.hasCalendarPermission(applicationContext)
+        ) {
+            val status = AiboCalendarHelper.readBusyStatus(applicationContext, nowMs)
+            status.available && (status.busyNow || status.busyWithin30m)
+        } else {
+            prefs.getBoolean("calendarBusy", false)
+        }
 
         val gate = AiboProactiveRules.evaluateBackgroundGate(
             BgGateInput(
@@ -64,6 +73,7 @@ class AiboProactiveWorker(
                 idleThresholdMs = prefs.getLong("idleThresholdMs", 45 * 60_000L),
                 slot = slot,
                 isTest = isTest,
+                calendarBusy = calendarBusy,
             )
         )
 

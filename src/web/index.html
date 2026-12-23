@@ -105,6 +105,10 @@
           <div id="affectPreviewBtns" class="affect-preview-grid" aria-label="手動預覽情緒"></div>
         </section>
         <section class="card">
+          <h3>Ambient Context &amp; Firewall 診斷卡</h3>
+          <pre id="xAmbient">初始化中…</pre>
+        </section>
+        <section class="card">
           <h3>目前活筆記本（notebook.md）</h3>
           <pre id="xNotebook">—</pre>
         </section>
@@ -637,6 +641,23 @@
       treatBtn.classList.toggle('active', Boolean(open));
     });
     document.addEventListener('click', closeTreatTray);
+
+    const renderWebAmbientCard = () => {
+      const el = document.getElementById('xAmbient');
+      if (!el) return;
+      const now = new Date();
+      const h = now.getHours();
+      const period = h <= 4 ? 'late-night' : h <= 10 ? 'morning' : h <= 13 ? 'noon' : h <= 17 ? 'afternoon' : h <= 22 ? 'evening' : 'night';
+      el.textContent = [
+        '權限/開關：base=granted · weather/health/calendar=native-only（僅 Android App）',
+        '靜默閘門：正常（本機 Web 檢視模式無 DND / 行事曆感測）',
+        `本機快照摘要：${now.toLocaleTimeString('zh-TW', { hour12: false })} · 時段=${period} · 零原始座標/標題`,
+        '防火牆產出：無顯著變化，不注入（本機 Web 檢視模式）',
+        '類別冷卻：weather=就緒 · late-night=就緒 · sleep=就緒 · steps=就緒 · battery=就緒',
+      ].join('\n');
+    };
+    renderWebAmbientCard();
+    setInterval(renderWebAmbientCard, 30000);
 
     window.__stageDebug = { room, live2d, particles, interactions, blender, inferAffect };
   </script>

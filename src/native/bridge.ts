@@ -44,6 +44,8 @@ export interface BackgroundSyncPayload {
   notebook: string;
   recentTurnsJson: string;
   curiosityHint?: string;
+  calendarBusy?: boolean;
+  calendarEnabled?: boolean;
 }
 
 export interface AiboDeviceNativePlugin {

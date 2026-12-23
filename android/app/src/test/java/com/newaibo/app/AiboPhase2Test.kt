@@ -134,4 +134,32 @@ class AiboPhase2Test {
         assertEquals(base - 30 * 60_000L, summary.wakeTimeMs)
         assertEquals(10100L, summary.todaySteps)
     }
+
+    @Test
+    fun calendarBusyBlocksBackgroundGateUnlessTest() {
+        val now = 10_000_000L
+        val base = BgGateInput(
+            enabled = true,
+            hasApiKey = true,
+            dndActive = false,
+            quietEnabled = true,
+            quietStartHour = 23,
+            quietEndHour = 8,
+            currentHour = 14,
+            unansweredStreak = 0,
+            maxUnansweredStreak = 1,
+            nowMs = now,
+            nextAllowedAtMs = 0L,
+            lastActivityAtMs = now - 60 * 60_000L,
+            idleThresholdMs = 45 * 60_000L,
+            slot = "day",
+            isTest = false,
+            calendarBusy = true,
+        )
+        val blocked = AiboProactiveRules.evaluateBackgroundGate(base)
+        assertFalse(blocked.allowed)
+        assertEquals("calendar-busy", blocked.skipReason)
+
+        assertTrue(AiboProactiveRules.evaluateBackgroundGate(base.copy(isTest = true)).allowed)
+    }
 }

@@ -62,6 +62,8 @@ export function evaluateProactiveGate(input: GateInput): GateDecision {
   if (!config.enabled) return deny('disabled', '主動發話排程未啟用');
   if (input.activeSseClients <= 0) return deny('no-active-sse', '目前無活躍前景連線（0 Token）');
   if (input.userInFlight) return deny('user-in-flight', '使用者正在傳送訊息');
+  if (input.systemDnd) return deny('system-dnd', '系統勿擾模式（DND）啟用中，強制靜默');
+  if (input.calendarBusy) return deny('calendar-busy', '行事曆顯示忙碌中，強制靜默');
   if (isWithinQuietHours(now, config.quietHours)) return deny('quiet-hours', `目前為免打擾時段（${formatQuietHours(config.quietHours)}）`);
   if (input.unansweredStreak >= config.maxUnansweredStreak) return deny('unanswered-streak', `已達連續未讀上限（${input.unansweredStreak}/${config.maxUnansweredStreak}）`);
   if (now < input.nextAllowedAt) return deny('cooldown', `冷卻抖動尚未到期（剩餘 ${Math.ceil((input.nextAllowedAt - now) / 1000)} 秒）`);

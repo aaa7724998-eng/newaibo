@@ -66,6 +66,7 @@ export interface PwaProactiveControllerOptions {
   onStatusChange?: (status: ProactiveStateSnapshot) => void;
   curiositySource?: CuriositySource;
   incidentRecorder?: IncidentRecorder;
+  getAmbientSilence?: () => { systemDnd?: boolean; calendarBusy?: boolean };
   lifecycle?: PwaLifecycleTarget;
   configOverrides?: ProactiveConfigPatch;
   now?: () => number;
@@ -140,6 +141,7 @@ export function createPwaProactiveController(
     },
     curiositySource: activeCuriosity,
     incidentRecorder: opts.incidentRecorder,
+    getAmbientSilence: opts.getAmbientSilence,
     now: nowFn,
     random: opts.random,
     getSession: opts.getSession,

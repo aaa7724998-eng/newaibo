@@ -6,7 +6,9 @@ import { AFFECT_EMOTIONS, AFFECT_LABELS, inferAffect } from '../stage/affect.js'
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
 import { createExpressionBlender, type ExpressionBlenderSnapshot } from '../stage/expression-blender.js';
 import { createStageInteractions, DAILY_TREATS } from '../stage/interactions.js';
+import { createAmbientProactiveBridge } from '../ambient/bridge.js';
 import { createAmbientCollector } from '../ambient/collector.js';
+import { AMBIENT_SIGNAL_CATEGORIES } from '../ambient/summarizer.js';
 import type { OptionalAmbientLayer } from '../ambient/types.js';
 import { createAmbientBridge } from '../native/ambient-bridge.js';
 import { createNativeBridge } from '../native/bridge.js';
@@ -135,6 +137,8 @@ function updateLatestOverlay(
   }
 }
 
+let ambientProactiveRef: ReturnType<typeof createAmbientProactiveBridge> | null = null;
+
 const proactive = createPwaProactiveController({
   storage,
   getSession: () => session,
@@ -142,6 +146,7 @@ const proactive = createPwaProactiveController({
   hasApiKey: () => settings.apiKey.trim().length > 0,
   isUserInFlight: () => busy,
   getEpoch: () => activityEpoch,
+  getAmbientSilence: () => ambientProactiveRef?.getProactiveSilence() ?? { systemDnd: false, calendarBusy: false },
   onProactiveTurn: (event) => {
     history.push(event.turn);
     lastTrace = event.trace;
@@ -167,6 +172,14 @@ const proactive = createPwaProactiveController({
   },
   onStatusChange: () => renderProactivePanel(),
 });
+
+const ambientProactive = createAmbientProactiveBridge({
+  collector: ambientCollector,
+  storage,
+  pushSensoryThought: (text, tag, ttl) => proactive.pushSensoryThought(text, tag, ttl),
+  onChange: () => renderAmbientXrayCard(),
+});
+ambientProactiveRef = ambientProactive;
 
 function createSession(initialNotebook: string): CompanionSession {
   return createCompanionEngine({
@@ -306,6 +319,67 @@ function renderProactivePanel(): void {
   $('xProactive').textContent = lines.join('\n');
 }
 
+function fmtCooldown(ms: number): string {
+  if (ms <= 0) return '就緒';
+  const mins = Math.ceil(ms / 60_000);
+  if (mins >= 60) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `${h}h${m}m` : `${h}h`;
+  }
+  return `${mins}m`;
+}
+
+function renderAmbientXrayCard(): void {
+  const el = document.getElementById('xAmbient');
+  if (!el) return;
+  const diag = ambientProactive.getDiagnostics();
+  const snap = diag.latestSnapshot;
+  const fw = diag.lastFirewall;
+  const permStr = [
+    `base=${diag.permissions.base}`,
+    `weather=${diag.config.weatherEnabled ? diag.permissions.weather : `off(${diag.permissions.weather})`}`,
+    `health=${diag.config.healthEnabled ? diag.permissions.health : `off(${diag.permissions.health})`}`,
+    `calendar=${diag.config.calendarEnabled ? diag.permissions.calendar : `off(${diag.permissions.calendar})`}`,
+  ].join(' · ');
+
+  const silenceLine = fw?.suppressProactive
+    ? `靜默閘門：已強制靜默（${fw.silenceReason} — ${fw.triggerDetail || ''}）`
+    : '靜默閘門：正常（無 DND / 行事曆忙碌攔截）';
+
+  const summaryParts: string[] = [];
+  if (snap) {
+    summaryParts.push(`時段=${snap.base.period}${snap.base.isWeekend ? '(假日)' : ''}`);
+    if (snap.base.batteryPercent !== null) summaryParts.push(`電量=${snap.base.batteryPercent}%${snap.base.isCharging ? '充電中' : ''}`);
+    if (snap.weather.available) summaryParts.push(`天氣=${snap.weather.isRaining ? '雨' : (snap.weather.condition || 'ok')}`);
+    if (snap.health.available) {
+      if (typeof snap.health.sleepDurationMin === 'number') summaryParts.push(`睡眠=${Math.round(snap.health.sleepDurationMin / 6) / 10}h`);
+      if (typeof snap.health.todaySteps === 'number') summaryParts.push(`步數=${snap.health.todaySteps}`);
+    }
+    if (snap.calendar.available) summaryParts.push(`忙碌=${snap.calendar.busyNow ? '是' : snap.calendar.busyWithin30m ? '30m內' : '否'}`);
+  }
+  const summaryLine = snap
+    ? `本機快照摘要：${summaryParts.join(' · ')}（${fmtTime(snap.capturedAtMs)}，零座標/零標題）`
+    : '本機快照摘要：尚無快照';
+
+  const cueLine = fw?.cue
+    ? `防火牆產出：「${fw.cue}」（類別：${fw.category} · ${fw.cue.length}/36字）`
+    : `防火牆產出：無顯著變化，不注入${fw?.skippedByCooldown?.length ? `（冷卻跳過：${fw.skippedByCooldown.join(', ')}）` : ''}`;
+
+  const cdLine = AMBIENT_SIGNAL_CATEGORIES
+    .map((cat) => `${cat}=${fmtCooldown(diag.cooldownRemainingMs[cat] ?? 0)}`)
+    .join(' · ');
+
+  el.textContent = [
+    `權限與開關：${permStr}`,
+    silenceLine,
+    summaryLine,
+    cueLine,
+    `類別冷卻：${cdLine}`,
+    `已推入念頭：${diag.queuedCueCount} 則`,
+  ].join('\n');
+}
+
 function renderXray(): void {
   const nb = session.getNotebook();
   $('mModel').textContent = lastTrace?.model || settings.model;
@@ -326,6 +400,7 @@ function renderXray(): void {
   $('xSystemPrompt').textContent = lastTrace?.systemPrompt || '送出訊息後顯示';
   $('xMessages').textContent = lastTrace ? JSON.stringify(lastTrace.messages, null, 2) : '[]';
   renderProactivePanel();
+  renderAmbientXrayCard();
 }
 
 function setBadge(el: HTMLElement, ok: boolean, okText: string, warnText: string): void {
@@ -351,6 +426,7 @@ async function syncNativeProactive(): Promise<void> {
   if (!native.isNative) return;
   const p = proactive.getStatus();
   const recent = history.slice(-6).map((t) => ({ role: t.role, content: t.content }));
+  const ambientPatch = ambientProactive.getBackgroundSyncPatch();
   await native.syncBackgroundProactive({
     enabled: p.enabled,
     quietEnabled: p.quietHours.enabled,
@@ -367,6 +443,9 @@ async function syncNativeProactive(): Promise<void> {
     reasoningEffort: settings.reasoningEffort,
     notebook: session.getNotebook(),
     recentTurnsJson: JSON.stringify(recent),
+    curiosityHint: ambientPatch.curiosityHint,
+    calendarBusy: ambientPatch.calendarBusy,
+    calendarEnabled: ambientPatch.calendarEnabled,
   });
 }
 
@@ -928,8 +1007,13 @@ const bindAmbientToggle = (input: HTMLInputElement, layer: OptionalAmbientLayer,
       if (res.permission === 'native-only') showToast(`${label}僅於 Android App 支援`, true);
       else if (res.permission === 'unavailable') showToast(`${label}目前裝置不可用`, true);
       else if (res.permission === 'denied' && !res.enabled) showToast(`${label}未獲授權，維持停用`);
-      else showToast(res.enabled ? `已啟用${label}` : `已停用${label}`);
+      else {
+        showToast(res.enabled ? `已啟用${label}` : `已停用${label}`);
+        await ambientProactive.refreshAndEvaluate({ force: false });
+        void syncNativeProactive();
+      }
       await refreshAmbientCard();
+      renderAmbientXrayCard();
     } finally {
       input.disabled = false;
     }
@@ -939,13 +1023,16 @@ bindAmbientToggle(ambWeatherInput, 'weather', '環境天氣');
 bindAmbientToggle(ambHealthInput, 'health', '睡眠與步數');
 bindAmbientToggle(ambCalendarInput, 'calendar', '忙碌防打擾');
 $('btnAmbRefresh').addEventListener('click', async () => {
-  await ambientCollector.collect({ force: true });
+  await ambientProactive.refreshAndEvaluate({ force: true });
   await refreshAmbientCard();
+  void syncNativeProactive();
   showToast('已更新本機情境快照');
 });
 $('btnAmbClear').addEventListener('click', () => {
   ambientCollector.clearLocalData();
+  ambientProactive.clearCooldownsAndState();
   void refreshAmbientCard();
+  void syncNativeProactive();
   showToast('已清除本機 24h 情境紀錄');
 });
 
@@ -963,13 +1050,15 @@ native.onAppStateChange((isActive) => {
     room.refresh();
     live2d.resume();
     void drainPendingNativeProactive();
-    void ambientCollector.collect();
-    void proactive.wakeAndCheck();
+    void ambientProactive.refreshAndEvaluate().then(() => {
+      void syncNativeProactive();
+      void proactive.wakeAndCheck();
+    });
   }
 });
 
 (window as unknown as { __stageDebug?: unknown }).__stageDebug = {
-  room, live2d, particles, interactions, blender, inferAffect, native, ambientCollector,
+  room, live2d, particles, interactions, blender, inferAffect, native, ambientCollector, ambientProactive,
 };
 
 async function bootstrapNativeState(): Promise<void> {
@@ -991,6 +1080,7 @@ async function bootstrapNativeState(): Promise<void> {
   updateHeaderStatus();
   renderHistory(initialHasHistory, false);
   await drainPendingNativeProactive();
+  await ambientProactive.refreshAndEvaluate();
   await syncNativeProactive();
   await refreshKeepAliveCard();
   await refreshAmbientCard();
@@ -1001,6 +1091,9 @@ updateHeaderStatus();
 renderHistory(initialHasHistory, false);
 renderXray();
 proactive.start();
-void ambientCollector.collect();
+void ambientProactive.refreshAndEvaluate();
 void bootstrapNativeState();
-window.setInterval(renderProactivePanel, 1000);
+window.setInterval(() => {
+  renderProactivePanel();
+  renderAmbientXrayCard();
+}, 1000);
