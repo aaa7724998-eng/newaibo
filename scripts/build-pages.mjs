@@ -7,8 +7,29 @@ import esbuild from 'esbuild';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PWA_SRC_DIR = path.join(REPO_ROOT, 'src', 'pwa');
+const PUBLIC_DIR = path.join(REPO_ROOT, 'public');
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'dist-pages');
 const STATIC_ASSETS = ['index.html', 'manifest.webmanifest', 'sw.js', 'icon.svg'];
+const PUBLIC_ASSET_DIRS = ['vendor', 'models/ug'];
+
+function copyDirRecursive(srcDir, dstDir, relPrefix, outList) {
+  if (!fs.existsSync(srcDir)) return;
+  fs.mkdirSync(dstDir, { recursive: true });
+  const entries = fs.readdirSync(srcDir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  for (const entry of entries) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    const rel = `${relPrefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      copyDirRecursive(srcPath, dstPath, rel, outList);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(srcPath, dstPath);
+      outList.push(rel);
+    }
+  }
+}
 
 /**
  * Browser shim replacing Node-only builtins (node:fs, node:path) that live in
@@ -39,7 +60,7 @@ const nodeBuiltinsShimPlugin = {
 };
 
 /**
- * Bundles src/pwa/app.ts and copies static PWA shell assets into outDir.
+ * Bundles src/pwa/app.ts and copies static PWA shell + Live2D assets into outDir.
  * @param {string} [outDir]
  */
 export async function buildPages(outDir = DEFAULT_OUT_DIR) {
@@ -65,10 +86,25 @@ export async function buildPages(outDir = DEFAULT_OUT_DIR) {
     plugins: [nodeBuiltinsShimPlugin],
   });
 
+  const assetFiles = [];
+  for (const relDir of PUBLIC_ASSET_DIRS) {
+    copyDirRecursive(
+      path.join(PUBLIC_DIR, relDir),
+      path.join(outDir, relDir),
+      relDir,
+      assetFiles,
+    );
+  }
+  assetFiles.sort();
+
   const hash = crypto.createHash('sha256');
   hash.update(fs.readFileSync(path.join(outDir, 'app.js')));
   hash.update(fs.readFileSync(path.join(PWA_SRC_DIR, 'index.html')));
   hash.update(fs.readFileSync(path.join(PWA_SRC_DIR, 'manifest.webmanifest')));
+  for (const rel of assetFiles) {
+    hash.update(rel);
+    hash.update(fs.readFileSync(path.join(outDir, rel)));
+  }
   const buildHash = hash.digest('hex').slice(0, 8);
 
   for (const file of STATIC_ASSETS) {
@@ -84,13 +120,13 @@ export async function buildPages(outDir = DEFAULT_OUT_DIR) {
     }
   }
 
-  return { outDir, files: ['app.js', ...STATIC_ASSETS] };
+  return { outDir, files: ['app.js', ...STATIC_ASSETS], assetFiles };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const result = await buildPages();
   console.log(
-    `[build:pages] Built ${result.files.length} files into ${path.relative(REPO_ROOT, result.outDir)}/ (${result.files.join(', ')}).`,
+    `[build:pages] Built ${result.files.length} shell files + ${result.assetFiles.length} Live2D assets into ${path.relative(REPO_ROOT, result.outDir)}/.`,
   );
 }

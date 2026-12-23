@@ -12,12 +12,16 @@ import {
   PROACTIVE_MAX_FILES,
   PROACTIVE_MAX_LINES_PER_FILE,
   PROACTIVE_MAX_TOTAL_LINES,
+  STAGE_MAX_FILES,
+  STAGE_MAX_LINES_PER_FILE,
+  STAGE_MAX_TOTAL_LINES,
   checkCoreBudget,
   checkCuriosityBudget,
   checkLockedEvalFiles,
   checkNegativePromptRules,
   checkProactiveBudget,
   checkSecretsInText,
+  checkStageBudget,
 } from '../scripts/guard.mjs';
 
 const tempDirs: string[] = [];
@@ -108,6 +112,29 @@ describe('guard checks', () => {
     const totalRes = checkCuriosityBudget(dir3);
     expect(totalRes.ok).toBe(false);
     expect(totalRes.errors.some((e) => e.includes(`limit: ${CURIOSITY_MAX_TOTAL_LINES}`))).toBe(true);
+  });
+
+  it('enforces src/stage file count, per-file, and total line budgets', () => {
+    const dir = makeTempDir();
+    for (let i = 1; i <= STAGE_MAX_FILES + 1; i += 1) {
+      fs.writeFileSync(path.join(dir, `s${i}.ts`), 'export const x = 1;\n');
+    }
+    expect(checkStageBudget(dir).ok).toBe(false);
+
+    const dir2 = makeTempDir();
+    fs.writeFileSync(
+      path.join(dir2, 'big.ts'),
+      Array(STAGE_MAX_LINES_PER_FILE + 1).fill('export const x = 1;').join('\n'),
+    );
+    expect(checkStageBudget(dir2).ok).toBe(false);
+
+    const dir3 = makeTempDir();
+    for (let i = 1; i <= 7; i += 1) {
+      fs.writeFileSync(path.join(dir3, `m${i}.ts`), Array(240).fill('export const x = 1;').join('\n'));
+    }
+    const totalRes = checkStageBudget(dir3);
+    expect(totalRes.ok).toBe(false);
+    expect(totalRes.errors.some((e) => e.includes(`limit: ${STAGE_MAX_TOTAL_LINES}`))).toBe(true);
   });
 
   it('flags banned negative meta-instructions in persona/prompt text', () => {

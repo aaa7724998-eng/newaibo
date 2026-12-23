@@ -12,7 +12,6 @@
 - 極簡單頁 Web X-Ray 介面（本機 `src/web/`）與共用同一顆 `src/core/` 的純靜態 **GitHub Pages BYOK PWA**（`src/pwa/`，零後端、零金鑰入庫）。
 
 ### 明確 Non-Goals（v0.1 嚴禁實作）
-- 禁止 Live2D、立繪、動畫、表情狀態機。
 - 禁止語音（TTS / STT）、Android / Capacitor 原生打包、原生感測器（健康／睡眠／天氣／定位）。
 - 禁止在 **`src/core/` 前景對話路徑** 加入聯網搜尋、Tool Calling、行事曆或前處理 sidecar LLM 呼叫。
 - 禁止向量資料庫、Embedding、知識圖譜、遺忘曲線公式與多層權重分數引擎。
@@ -23,6 +22,11 @@
 - **`src/curiosity/`**（`<= 4` 檔、單檔 `<= 250` 行、總行數 `<= 550` 行）：可插拔話題素材源與去重冷卻佇列。預設使用零網路依賴的**內生好奇心（Endogenous Producer）**；可選配白名單公開 RSS/Atom 資訊源（嚴格 timeout、HTML 清洗、失敗靜默降級回落內生源）。
 - **鐵律**：所有素材收集僅能於背景非同步執行並寫入佇列；**`src/core/` 前景主對話 `session.reply()` 永遠保持零外部聯網、零 tool schema、零阻塞前處理、單次主 LLM 呼叫**。
 
+### 外圍表現層邊界（v0.3 人類明確授權）
+- **`src/stage/`**（`<= 8` 檔、單檔 `<= 250` 行、總行數 `<= 1,600` 行）：Live2D 舞台控制、房間背景、觸控互動／粒子與規則式情緒臉部混合器。
+- **雙端共用與零重框架**：本機 Web（`src/web/`）與 GitHub Pages PWA（`src/pwa/`）共用同一套 `src/stage/`，使用離線預打包 PixiJS / Cubism4（`./vendor/*.js`）與純 TypeScript + `esbuild`，不引入 React / Vite。
+- **紅線不變**：`src/core/` 維持純淨（`<= 6` 檔、`<= 1,000` 行、前景對話永遠 **1 次主 LLM 呼叫、零 tool schema、零 sidecar LLM、零負面補丁**）；聊天紀錄與氣泡顯示絕不得出現 `[OS]` 或任何表情控制標記。
+
 ---
 
 ## 2. 硬體積與 Prompt 紅線（由 `scripts/guard.mjs` 強制執行）
@@ -32,6 +36,8 @@
 | `src/core/` `.ts` 檔數（不含測試） | **`<= 6` 檔** |
 | `src/core/*.ts` 單檔行數 | **`<= 250` 行** |
 | `src/core/*.ts` 總行數 | **`<= 1,000` 行** |
+| `src/stage/` `.ts` 檔數（不含測試） | **`<= 8` 檔** |
+| `src/stage/*.ts` 單檔行數 / 總行數 | **`<= 250` 行 / `<= 1,600` 行** |
 | 最終組裝 `system` Prompt 總字數（含活筆記本） | **`<= 1,200` 字** |
 | 活筆記本 `notebook.md` 字數 | **`<= 450` 字** |
 | 負面補丁禁令（`src/core/persona.ts`, `src/core/prompt.ts`） | **嚴禁堆疊** `不要說`、`別說`、`禁止說`、`不可說`、`絕對不能`、`切勿`、`切記不要`、`千萬別` 等負面規則詞；請改寫成正面狀態與個性描述。 |

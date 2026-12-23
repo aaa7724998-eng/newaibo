@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
 import { createCompanionEngine } from '../core/chat.js';
 import { loadLocalEnv, resolveChatConfig } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK, loadNotebookFile, saveNotebookFile } from '../core/notebook.js';
@@ -21,7 +22,83 @@ import type {
 
 const WEB_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(WEB_DIR, '../..');
+const PUBLIC_DIR = path.join(REPO_ROOT, 'public');
+const STAGE_DIR = path.join(REPO_ROOT, 'src', 'stage');
 const MAX_SSE_BUFFER = 50;
+
+const MIME_TYPES: Record<string, string> = {
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.moc3': 'application/octet-stream',
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+};
+
+function servePublicAsset(reqPath: string, method: string, res: ServerResponse): boolean {
+  if (!reqPath.startsWith('/vendor/') && !reqPath.startsWith('/models/')) return false;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(reqPath);
+  } catch {
+    sendJson(res, 400, { error: 'Malformed URI encoding.' });
+    return true;
+  }
+  if (decoded.includes('\0')) {
+    sendJson(res, 400, { error: 'Invalid path.' });
+    return true;
+  }
+  const rel = decoded.replace(/^\/+/, '');
+  const resolved = path.resolve(PUBLIC_DIR, rel);
+  if (!resolved.startsWith(PUBLIC_DIR + path.sep)) {
+    sendJson(res, 403, { error: 'Forbidden.' });
+    return true;
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    sendJson(res, 404, { error: 'Asset not found.' });
+    return true;
+  }
+  if (!stat.isFile()) {
+    sendJson(res, 404, { error: 'Asset not found.' });
+    return true;
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': stat.size,
+    'Cache-Control': 'no-cache',
+  });
+  if (method === 'HEAD') {
+    res.end();
+    return true;
+  }
+  fs.createReadStream(resolved).pipe(res);
+  return true;
+}
+
+const stageBundleCache = new Map<string, string>();
+async function bundleStageModule(entryFile: string): Promise<string> {
+  const cached = stageBundleCache.get(entryFile);
+  if (cached) return cached;
+  const result = await esbuild.build({
+    entryPoints: [path.join(STAGE_DIR, entryFile)],
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: ['es2022'],
+    charset: 'utf8',
+    write: false,
+  });
+  const code = result.outputFiles[0]?.text ?? '';
+  stageBundleCache.set(entryFile, code);
+  return code;
+}
 
 export type WebChatTurn = ChatTurn & { proactive?: ProactiveMetadata };
 
@@ -196,6 +273,31 @@ export function createWebServer(opts: WebServerOptions = {}) {
         const html = fs.readFileSync(htmlPath, 'utf8');
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(html);
+        return;
+      }
+
+      if (method === 'GET' && urlPath === '/audit-expressions.html') {
+        const auditPath = path.join(WEB_DIR, 'audit-expressions.html');
+        if (!fs.existsSync(auditPath)) {
+          sendJson(res, 404, { error: 'Audit page not found.' });
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(fs.readFileSync(auditPath, 'utf8'));
+        return;
+      }
+
+      if (method === 'GET' && urlPath === '/stage/live2d-controller.js') {
+        const code = await bundleStageModule('live2d-controller.ts');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(code);
+        return;
+      }
+
+      if ((method === 'GET' || method === 'HEAD') && servePublicAsset(urlPath, method, res)) {
         return;
       }
 

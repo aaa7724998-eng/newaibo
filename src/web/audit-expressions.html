@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>newaibo — Live2D Expression Visual Audit</title>
+  <script defer src="./vendor/pixi.min.js"></script>
+  <script defer src="./vendor/live2dcubismcore.min.js"></script>
+  <script defer src="./vendor/cubism4.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
+      background: #ece3d9;
+      color: #2f2620;
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: 600px 1fr;
+    }
+    .stage-col {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .stage-frame {
+      position: relative;
+      width: 560px;
+      height: 560px;
+      border-radius: 20px;
+      background: radial-gradient(circle at 50% 42%, #fff9f2 0%, #f5eee6 68%, #e9dfd3 100%);
+      border: 1px solid #d8cabc;
+      box-shadow: 0 10px 30px rgba(74, 53, 35, 0.12);
+      overflow: hidden;
+    }
+    #stageHost {
+      width: 100%;
+      height: 100%;
+    }
+    .badge {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      background: rgba(255, 252, 248, 0.9);
+      border: 1px solid #d8cabc;
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #4a3525;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    }
+    .status-bar {
+      width: 560px;
+      font-size: 12px;
+      color: #5b493c;
+      background: rgba(255, 252, 248, 0.85);
+      border: 1px solid #d8cabc;
+      border-radius: 10px;
+      padding: 8px 12px;
+    }
+    .controls-col {
+      padding: 20px 24px 20px 4px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    h1 { margin: 0; font-size: 18px; }
+    h2 { margin: 0 0 8px; font-size: 13px; color: #6d5849; text-transform: uppercase; letter-spacing: 0.04em; }
+    .panel {
+      background: #fffcf8;
+      border: 1px solid #d8cabc;
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .btn-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      border: 1px solid #cdbba9;
+      background: #f7f1ea;
+      color: #3d2e23;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    button.active {
+      background: #4a3525;
+      border-color: #4a3525;
+      color: #fff;
+    }
+    .sliders {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 16px;
+    }
+    .slider-row {
+      display: grid;
+      grid-template-columns: 132px 1fr 44px;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+    }
+    .slider-val { text-align: right; font-variant-numeric: tabular-nums; color: #6d5849; }
+    pre {
+      margin: 0;
+      font-size: 11.5px;
+      background: #f5eee6;
+      padding: 8px 10px;
+      border-radius: 8px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-col">
+    <div class="stage-frame" id="captureTarget">
+      <div id="stageHost"></div>
+      <div class="badge" id="stateBadge">loading…</div>
+    </div>
+    <div class="status-bar" id="statusBar">Initializing Live2D runtime…</div>
+  </div>
+  <div class="controls-col">
+    <h1>Live2D Expression Visual Audit</h1>
+    <div class="panel">
+      <h2>.exp3.json Expressions</h2>
+      <div class="btn-grid" id="exprButtons"></div>
+    </div>
+    <div class="panel">
+      <h2>Procedural Parameter Presets</h2>
+      <div class="btn-grid" id="presetButtons"></div>
+    </div>
+    <div class="panel">
+      <h2>Direct Facial Parameter Sliders</h2>
+      <div class="sliders" id="paramSliders"></div>
+    </div>
+    <div class="panel">
+      <h2>Active State &amp; Errors</h2>
+      <pre id="stateJson">{}</pre>
+    </div>
+  </div>
+  <script type="module">
+    import { createLive2DController, EXPRESSION_IDS, FACE_PARAM_IDS } from './stage/live2d-controller.js';
+
+    const errors = [];
+    window.addEventListener('error', (e) => errors.push(String(e.message || e.error)));
+    window.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
+
+    const PRESETS = {
+      param_blush: { label: '臉紅 blush', params: { ParamCheek: 1, ParamMouthForm: 0.4, ParamAngleZ: 6 } },
+      param_smile: { label: '笑眼＋微笑 smile', params: { ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamMouthForm: 1, ParamMouthOpenY: 0.3, ParamCheek: 0.45 } },
+      param_frown: { label: '微皺眉 frown', params: { ParamBrowLY: -0.6, ParamBrowRY: -0.6, ParamBrowLAngle: -0.7, ParamBrowRAngle: -0.7, ParamMouthForm: -0.7 } },
+      param_curious_tilt: { label: '歪頭好奇 curious', params: { ParamAngleZ: -16, ParamAngleY: 6, ParamBrowLY: 0.5, ParamBrowRY: 0.5, ParamEyeBallX: 0.35, ParamMouthOpenY: 0.25 } },
+      param_sleepy: { label: '睏倦 sleepy', params: { ParamEyeLOpen: 0.42, ParamEyeROpen: 0.42, ParamBrowLY: -0.25, ParamBrowRY: -0.25, ParamAngleY: -8, ParamAngleZ: 8 } },
+    };
+
+    const PARAM_RANGES = {
+      ParamAngleX: [-30, 30, 1],
+      ParamAngleY: [-30, 30, 1],
+      ParamAngleZ: [-30, 30, 1],
+      ParamEyeBallX: [-1, 1, 0.05],
+      ParamEyeBallY: [-1, 1, 0.05],
+      ParamEyeLOpen: [0, 1, 0.02],
+      ParamEyeROpen: [0, 1, 0.02],
+      ParamEyeLSmile: [0, 1, 0.05],
+      ParamEyeRSmile: [0, 1, 0.05],
+      ParamBrowLY: [-1, 1, 0.05],
+      ParamBrowRY: [-1, 1, 0.05],
+      ParamBrowLAngle: [-1, 1, 0.05],
+      ParamBrowRAngle: [-1, 1, 0.05],
+      ParamMouthForm: [-1, 1, 0.05],
+      ParamMouthOpenY: [0, 1, 0.05],
+      ParamCheek: [0, 1, 0.05],
+    };
+
+    const host = document.getElementById('stageHost');
+    const badge = document.getElementById('stateBadge');
+    const statusBar = document.getElementById('statusBar');
+    const stateJson = document.getElementById('stateJson');
+    const exprButtons = document.getElementById('exprButtons');
+    const presetButtons = document.getElementById('presetButtons');
+    const paramSliders = document.getElementById('paramSliders');
+    const sliderInputs = new Map();
+    const exprBtnMap = new Map();
+
+    const controller = createLive2DController({
+      host,
+      onStatusChange: (s) => {
+        statusBar.textContent = `Stage status: ${s}`;
+      },
+    });
+
+    function refreshReadout(label = '') {
+      const expr = controller.getActiveExpression();
+      const overrides = controller.getParameterOverrides();
+      badge.textContent = label || (expr === 'default' ? 'default (neutral)' : expr);
+      for (const [k, btn] of exprBtnMap) btn.classList.toggle('active', k === expr);
+      for (const [id, { input, valEl }] of sliderInputs) {
+        if (id in overrides) {
+          input.value = String(overrides[id]);
+          valEl.textContent = Number(overrides[id]).toFixed(2);
+        } else {
+          valEl.textContent = 'auto';
+        }
+      }
+      stateJson.textContent = JSON.stringify({
+        status: controller.getStatus(),
+        expression: expr,
+        overrides,
+        errors,
+      }, null, 2);
+    }
+
+    async function applyState({ expression = 'default', params = null, label = '' } = {}) {
+      controller.clearParameters();
+      controller.resetExpression();
+      await new Promise((r) => setTimeout(r, 80));
+      let ok = true;
+      if (expression && expression !== 'default') {
+        ok = await controller.setExpression(expression);
+      }
+      if (params && typeof params === 'object') {
+        controller.setParameters(params);
+      }
+      refreshReadout(label);
+      return { ok, status: controller.getStatus(), expression: controller.getActiveExpression(), overrides: controller.getParameterOverrides() };
+    }
+
+    for (const id of ['default', ...EXPRESSION_IDS]) {
+      const btn = document.createElement('button');
+      btn.textContent = id === 'default' ? 'default (reset)' : id;
+      btn.addEventListener('click', () => void applyState({ expression: id }));
+      exprButtons.appendChild(btn);
+      exprBtnMap.set(id, btn);
+    }
+
+    for (const [key, preset] of Object.entries(PRESETS)) {
+      const btn = document.createElement('button');
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => void applyState({ expression: 'default', params: preset.params, label: preset.label }));
+      presetButtons.appendChild(btn);
+    }
+
+    for (const id of FACE_PARAM_IDS) {
+      const [min, max, step] = PARAM_RANGES[id] || [-1, 1, 0.05];
+      const row = document.createElement('label');
+      row.className = 'slider-row';
+      const name = document.createElement('span');
+      name.textContent = id.replace(/^Param/, '');
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = String(min);
+      input.max = String(max);
+      input.step = String(step);
+      input.value = id.includes('Eye') && id.includes('Open') ? '1' : '0';
+      const valEl = document.createElement('span');
+      valEl.className = 'slider-val';
+      valEl.textContent = 'auto';
+      input.addEventListener('input', () => {
+        const v = Number(input.value);
+        controller.setParameter(id, v);
+        refreshReadout(`manual: ${id}`);
+      });
+      row.append(name, input, valEl);
+      paramSliders.appendChild(row);
+      sliderInputs.set(id, { input, valEl });
+    }
+
+    const ready = controller.mount().then((st) => {
+      refreshReadout(st === 'ready' ? 'default (neutral)' : `status: ${st}`);
+      return st;
+    });
+
+    window.__audit = {
+      ready,
+      controller,
+      PRESETS,
+      EXPRESSION_IDS,
+      applyState,
+      getErrors: () => [...errors],
+    };
+  </script>
+</body>
+</html>

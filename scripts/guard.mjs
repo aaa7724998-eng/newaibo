@@ -13,6 +13,9 @@ export const PROACTIVE_MAX_TOTAL_LINES = 450;
 export const CURIOSITY_MAX_FILES = 4;
 export const CURIOSITY_MAX_LINES_PER_FILE = 250;
 export const CURIOSITY_MAX_TOTAL_LINES = 550;
+export const STAGE_MAX_FILES = 8;
+export const STAGE_MAX_LINES_PER_FILE = 250;
+export const STAGE_MAX_TOTAL_LINES = 1600;
 export const NOTEBOOK_MAX_CHARS = 450;
 export const SYSTEM_PROMPT_MAX_CHARS = 1200;
 export const REQUIRED_SCENARIO_COUNT = 6;
@@ -41,6 +44,7 @@ export const SECRET_PATTERNS = [
 ];
 
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'dist-pages', 'runs']);
+const BINARY_EXTENSIONS = new Set(['.png', '.moc3', '.jpg', '.jpeg', '.gif', '.webp', '.ico']);
 
 function countLines(text) {
   if (text.length === 0) return 0;
@@ -127,6 +131,20 @@ export function checkCuriosityBudget(curiosityDir) {
 }
 
 /**
+ * Checks src/stage/ file count, per-file line budget, and total line budget.
+ * @param {string} stageDir
+ */
+export function checkStageBudget(stageDir) {
+  return checkDirBudget(
+    stageDir,
+    'src/stage',
+    STAGE_MAX_FILES,
+    STAGE_MAX_LINES_PER_FILE,
+    STAGE_MAX_TOTAL_LINES,
+  );
+}
+
+/**
  * Scans prompt/persona source text for banned negative meta-instruction phrases.
  * @param {string} text
  * @param {string} fileLabel
@@ -176,6 +194,7 @@ function walkRepoFiles(rootDir, out = []) {
         continue;
       }
       if (entry.name === '.last-pass.json') continue;
+      if (BINARY_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
       out.push(full);
     }
   }
@@ -275,6 +294,8 @@ export function runGuard(repoRoot) {
   errors.push(...proactive.errors);
   const curiosity = checkCuriosityBudget(path.join(repoRoot, 'src', 'curiosity'));
   errors.push(...curiosity.errors);
+  const stage = checkStageBudget(path.join(repoRoot, 'src', 'stage'));
+  errors.push(...stage.errors);
 
   for (const filename of ['persona.ts', 'prompt.ts']) {
     const target = path.join(repoRoot, 'src', 'core', filename);
@@ -306,7 +327,7 @@ export function runGuard(repoRoot) {
     errors.push(...res.errors);
   }
 
-  return { ok: errors.length === 0, core, proactive, curiosity, scenarios, evalLock, errors };
+  return { ok: errors.length === 0, core, proactive, curiosity, stage, scenarios, evalLock, errors };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -322,6 +343,6 @@ if (isMain) {
   }
   const lockStatus = process.env.ALLOW_EVAL_EDIT === '1' ? 'override' : 'locked';
   console.log(
-    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; curiosity: ${result.curiosity.fileCount}/${CURIOSITY_MAX_FILES} files, ${result.curiosity.totalLines}/${CURIOSITY_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; eval-lock: ${lockStatus}; secrets: clean.`,
+    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; curiosity: ${result.curiosity.fileCount}/${CURIOSITY_MAX_FILES} files, ${result.curiosity.totalLines}/${CURIOSITY_MAX_TOTAL_LINES} lines; stage: ${result.stage.fileCount}/${STAGE_MAX_FILES} files, ${result.stage.totalLines}/${STAGE_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; eval-lock: ${lockStatus}; secrets: clean.`,
   );
 }
