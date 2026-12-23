@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: android-apk
   cancel-in-progress: true
@@ -60,9 +63,9 @@ jobs:
         run: |
           mkdir -p release-out
           if [ "$SIGN_MODE" = "release" ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk release-out/newaibo-release.apk
+            cp android/app/build/outputs/apk/release/app-release.apk release-out/newaibo.apk
           else
-            cp android/app/build/outputs/apk/debug/app-debug.apk release-out/newaibo-debug.apk
+            cp android/app/build/outputs/apk/debug/app-debug.apk release-out/newaibo.apk
           fi
           ls -lh release-out/
 
@@ -70,4 +73,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: newaibo-android-apk
-          path: release-out/*.apk
+          path: release-out/newaibo.apk
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: Aibo (newaibo v0.4.${{ github.run_number }})
+          body: |
+            newaibo v0.4.${{ github.run_number }} Android 16 APK（`com.newaibo.app`，簽章模式：`${{ env.SIGN_MODE }}`）
+          files: release-out/newaibo.apk
+          prerelease: false
+          make_latest: true
