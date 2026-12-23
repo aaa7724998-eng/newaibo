@@ -27,6 +27,12 @@
 - **雙端共用與零重框架**：本機 Web（`src/web/`）與 GitHub Pages PWA（`src/pwa/`）共用同一套 `src/stage/`，使用離線預打包 PixiJS / Cubism4（`./vendor/*.js`）與純 TypeScript + `esbuild`，不引入 React / Vite。
 - **紅線不變**：`src/core/` 維持純淨（`<= 6` 檔、`<= 1,000` 行、前景對話永遠 **1 次主 LLM 呼叫、零 tool schema、零 sidecar LLM、零負面補丁**）；聊天紀錄與氣泡顯示絕不得出現 `[OS]` 或任何表情控制標記。
 
+### 外圍 Android 原生與本地情境感知邊界（v0.4 人類明確授權）
+- **`android/`**（Capacitor 8 原生殼，`com.newaibo.app`，API 36 / Java 21）：僅封裝 Android 16 Edge-to-Edge、Keystore AES-256-GCM、觸覺回饋、HyperOS 3 保活引導、WorkManager 背景主動發話與分層唯讀情境感知插件。
+- **`src/native/`**（`<= 4` 檔、單檔 `<= 250` 行、總行數 `<= 650` 行）：原生橋接層與優雅降級封裝，確保非 Android 瀏覽器／GitHub Pages PWA 無痛相容。
+- **`src/ambient/`**（`<= 5` 檔、單檔 `<= 250` 行、總行數 `<= 900` 行）：本地情境收集、隱私 TTL 清理與純規則 0-Token Anti-Robot 體感防火牆。
+- **仍嚴格禁止**：TTS/STT、桌面懸浮視窗（`PetOverlay*`）、床墊睡眠感測器、修改 `src/core/` 前景對話路徑、以及在任何 Prompt 或外傳請求中包含 `[OS]` 標籤、原始經緯度、健康明細 JSON 或行事曆標題／內文。
+
 ---
 
 ## 2. 硬體積與 Prompt 紅線（由 `scripts/guard.mjs` 強制執行）
@@ -38,6 +44,10 @@
 | `src/core/*.ts` 總行數 | **`<= 1,000` 行** |
 | `src/stage/` `.ts` 檔數（不含測試） | **`<= 8` 檔** |
 | `src/stage/*.ts` 單檔行數 / 總行數 | **`<= 250` 行 / `<= 1,600` 行** |
+| `src/native/` `.ts` 檔數（不含測試） | **`<= 4` 檔** |
+| `src/native/*.ts` 單檔行數 / 總行數 | **`<= 250` 行 / `<= 650` 行** |
+| `src/ambient/` `.ts` 檔數（不含測試） | **`<= 5` 檔** |
+| `src/ambient/*.ts` 單檔行數 / 總行數 | **`<= 250` 行 / `<= 900` 行** |
 | 最終組裝 `system` Prompt 總字數（含活筆記本） | **`<= 1,200` 字** |
 | 活筆記本 `notebook.md` 字數 | **`<= 450` 字** |
 | 負面補丁禁令（`src/core/persona.ts`, `src/core/prompt.ts`） | **嚴禁堆疊** `不要說`、`別說`、`禁止說`、`不可說`、`絕對不能`、`切勿`、`切記不要`、`千萬別` 等負面規則詞；請改寫成正面狀態與個性描述。 |

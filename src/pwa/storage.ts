@@ -5,6 +5,12 @@ import { DEFAULT_PROACTIVE_CONFIG, normalizeHour, resolveDefaultTimeZone } from 
 import type { ProactiveMetadata, ProactivePersistedRuntime } from '../proactive/types.js';
 
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high';
+export type FrameCapPreference = 'auto' | '60';
+
+export interface PwaDevicePrefs {
+  frameCap: FrameCapPreference;
+  hapticsEnabled: boolean;
+}
 
 export interface PwaSettings {
   apiKey: string;
@@ -48,6 +54,7 @@ export const STORAGE_KEYS = {
   lastTrace: 'newaibo.v1.lastTrace',
   lastDiff: 'newaibo.v1.lastDiff',
   proactive: 'newaibo.v1.proactive',
+  devicePrefs: 'newaibo.v1.devicePrefs',
 } as const;
 
 export const MAX_STORED_HISTORY = 120;
@@ -62,6 +69,33 @@ export function defaultSettings(): PwaSettings {
     model: DEFAULT_CHAT_MODEL,
     reasoningEffort: 'none',
   };
+}
+
+export function defaultDevicePrefs(): PwaDevicePrefs {
+  return {
+    frameCap: 'auto',
+    hapticsEnabled: true,
+  };
+}
+
+export function loadDevicePrefs(storage: StorageLike): PwaDevicePrefs {
+  const defaults = defaultDevicePrefs();
+  const parsed = safeJsonParse<Partial<PwaDevicePrefs>>(storage.getItem(STORAGE_KEYS.devicePrefs));
+  if (!parsed || typeof parsed !== 'object') return defaults;
+  return {
+    frameCap: parsed.frameCap === '60' ? '60' : 'auto',
+    hapticsEnabled: typeof parsed.hapticsEnabled === 'boolean' ? parsed.hapticsEnabled : true,
+  };
+}
+
+export function saveDevicePrefs(storage: StorageLike, prefs: PwaDevicePrefs): void {
+  storage.setItem(
+    STORAGE_KEYS.devicePrefs,
+    JSON.stringify({
+      frameCap: prefs.frameCap === '60' ? '60' : 'auto',
+      hapticsEnabled: Boolean(prefs.hapticsEnabled),
+    }),
+  );
 }
 
 export function defaultProactiveStorageData(now = Date.now()): PwaProactiveStorageData {

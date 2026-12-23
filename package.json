@@ -18,13 +18,21 @@
     "web": "tsx src/web/server.ts",
     "proactive:rehearse": "tsx src/proactive/rehearsal.ts",
     "build:pages": "node scripts/build-pages.mjs",
+    "cap:sync": "npm run build:pages && npx cap sync android",
+    "android:test": "cd android && ./gradlew testDebugUnitTest",
+    "android:debug": "npm run cap:sync && cd android && ./gradlew assembleDebug",
     "verify": "npm run typecheck && npm run guard && npm test"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
     "@types/node": "^22.10.0",
     "esbuild": "^0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/core": "^8.7.2"
   }
 }

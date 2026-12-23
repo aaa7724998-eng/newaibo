@@ -170,6 +170,31 @@
           <span>時（<span id="cfgQuietTz">本地時區</span>）</span>
         </div>
       </div>
+      <div class="proactive-settings-box">
+        <div class="field">
+          <label for="cfgFrameCap">互動幀率上限（靜止自動降幀省電）</label>
+          <select id="cfgFrameCap">
+            <option value="auto">自動高刷（互動跟隨 120Hz，待機 28fps）</option>
+            <option value="60">省電 60fps（互動 60fps，待機 28fps）</option>
+          </select>
+        </div>
+        <label class="toggle-row"><input id="cfgHapticsEnabled" type="checkbox" checked />啟用原生觸覺回饋（勿擾模式自動靜音）</label>
+      </div>
+      <div id="keepAliveCard" class="keepalive-card" hidden>
+        <div class="keepalive-title">HyperOS 3 保活健檢引導</div>
+        <div id="kaDeviceInfo" class="keepalive-sub">偵測裝置狀態中…</div>
+        <div class="keepalive-row"><span>通知權限</span><span id="kaNotifStatus" class="keepalive-badge warn">檢查中</span></div>
+        <div class="keepalive-row"><span>電池最佳化（無限制）</span><span id="kaBatteryStatus" class="keepalive-badge warn">檢查中</span></div>
+        <div class="keepalive-row"><span>系統勿擾狀態（DND）</span><span id="kaDndStatus" class="keepalive-badge ok">檢查中</span></div>
+        <div class="keepalive-actions">
+          <button id="btnKaNotif" type="button">授權通知</button>
+          <button id="btnKaBattery" type="button">電池無限制</button>
+          <button id="btnKaAutostart" type="button">開啟自啟動</button>
+          <button id="btnKaPower" type="button">省電策略</button>
+          <button id="btnKaTestPush" type="button">測試背景推播</button>
+          <button id="btnKaRefresh" type="button">重新健檢</button>
+        </div>
+      </div>
       <div id="testResult" class="test-result"></div>
       <div class="modal-footer">
         <button id="btnTestConn" type="button">測試連線</button>

@@ -1,5 +1,8 @@
 /* Illustrated Japanese Cozy Room & Spatial Companion Shell (Zero External Assets) */
 :root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --ime-height: 0px;
   --room-glass-bg: rgba(255, 250, 242, 0.78);
   --room-glass-strong: rgba(255, 252, 247, 0.92);
   --room-glass-border: rgba(128, 92, 62, 0.22);
@@ -25,19 +28,19 @@ body[data-room-atmosphere='dusk'] {
 }
 
 body[data-room-atmosphere='night'] {
-  --room-glass-bg: rgba(28, 25, 36, 0.76);
-  --room-glass-strong: rgba(24, 22, 31, 0.94);
-  --room-glass-border: rgba(255, 232, 204, 0.16);
-  --room-ink: #f3ece4;
-  --room-ink-muted: #bba99b;
-  --room-accent: #f0b27a;
-  --room-accent-bg: #8a5634;
-  --room-user-bg: #3b4a68;
-  --room-bot-bg: rgba(39, 36, 50, 0.88);
-  --room-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
-  --room-ok: #5fd9aa;
-  --room-warn: #f5c07a;
-  --room-err: #ff8e9e;
+  --room-glass-bg: rgba(19, 17, 25, 0.78);
+  --room-glass-strong: rgba(16, 15, 22, 0.94);
+  --room-glass-border: rgba(255, 226, 196, 0.12);
+  --room-ink: #dfd6cc;
+  --room-ink-muted: #9e8f83;
+  --room-accent: #d8a271;
+  --room-accent-bg: #74492d;
+  --room-user-bg: #2f3b52;
+  --room-bot-bg: rgba(26, 24, 34, 0.9);
+  --room-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  --room-ok: #52be96;
+  --room-warn: #d9a969;
+  --room-err: #e07b8a;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -54,7 +57,7 @@ html, body {
 }
 
 body[data-room-atmosphere='night'] {
-  background: #1c1922;
+  background: #0e0d12;
 }
 
 .room-app {
@@ -173,7 +176,7 @@ body[data-room-atmosphere='night'] {
 
 .room-window-frame {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  top: calc(var(--safe-top) + 64px);
   left: 50%;
   transform: translate3d(-50%, 0, 0);
   width: min(72vw, 320px);
@@ -223,7 +226,7 @@ body[data-room-atmosphere='night'] {
 .room-woven-rug {
   position: absolute;
   left: 50%;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 172px);
+  bottom: calc(var(--safe-bottom) + 172px);
   transform: translate3d(-50%, 0, 0);
   width: min(86vw, 400px);
   height: 98px;
@@ -240,8 +243,8 @@ body[data-room-atmosphere='night'] {
   left: 0;
   right: 0;
   z-index: 20;
-  height: calc(52px + env(safe-area-inset-top, 0px));
-  padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px;
+  height: calc(52px + var(--safe-top));
+  padding: calc(8px + var(--safe-top)) 14px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -323,13 +326,14 @@ button.danger { color: var(--room-err); border-color: color-mix(in srgb, var(--r
   position: fixed;
   left: 0;
   right: 0;
-  top: calc(env(safe-area-inset-top, 0px) + 52px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 186px);
+  top: calc(var(--safe-top) + 52px);
+  bottom: calc(var(--safe-bottom) + var(--ime-height) + 186px);
   z-index: 5;
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: auto;
+  transition: bottom 0.16s ease-out;
 }
 #stageHost {
   width: min(94vw, 560px);
@@ -343,7 +347,7 @@ button.danger { color: var(--room-err); border-color: color-mix(in srgb, var(--r
 .room-latest-card {
   position: fixed;
   left: 50%;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  bottom: calc(var(--safe-bottom) + var(--ime-height) + 74px);
   transform: translateX(-50%);
   z-index: 12;
   width: min(92vw, 560px);
@@ -357,7 +361,7 @@ button.danger { color: var(--room-err); border-color: color-mix(in srgb, var(--r
   -webkit-backdrop-filter: blur(14px);
   box-shadow: var(--room-shadow);
   color: var(--room-ink);
-  transition: box-shadow 0.3s ease, border-color 0.3s ease;
+  transition: box-shadow 0.3s ease, border-color 0.3s ease, bottom 0.16s ease-out;
 }
 
 .room-latest-card.is-proactive-glow {
@@ -403,7 +407,7 @@ button.danger { color: var(--room-err); border-color: color-mix(in srgb, var(--r
 .room-composer {
   position: fixed;
   left: 50%;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  bottom: calc(var(--safe-bottom) + var(--ime-height) + 12px);
   transform: translateX(-50%);
   z-index: 15;
   width: min(94vw, 580px);
@@ -417,6 +421,7 @@ button.danger { color: var(--room-err); border-color: color-mix(in srgb, var(--r
   display: flex;
   align-items: flex-end;
   gap: 8px;
+  transition: bottom 0.16s ease-out;
 }
 
 .room-composer input,
@@ -460,7 +465,7 @@ button.danger { color: var(--room-err); border-color: color-mix(in srgb, var(--r
   box-shadow: -8px 0 32px rgba(0, 0, 0, 0.18);
   display: flex;
   flex-direction: column;
-  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding: calc(10px + var(--safe-top)) 14px calc(14px + var(--safe-bottom));
   gap: 10px;
   transform: translateX(105%);
   transition: transform 0.24s ease;
@@ -687,7 +692,7 @@ section.card pre {
 .toast {
   position: fixed;
   left: 50%;
-  top: calc(env(safe-area-inset-top, 0px) + 58px);
+  top: calc(var(--safe-top) + 58px);
   transform: translateX(-50%) translateY(-8px);
   background: var(--room-glass-strong);
   color: var(--room-ink);
@@ -714,10 +719,10 @@ section.card pre {
 }
 
 @media (min-width: 960px) {
-  .room-live2d-zone { bottom: calc(env(safe-area-inset-bottom, 0px) + 152px); }
+  .room-live2d-zone { bottom: calc(var(--safe-bottom) + 152px); }
   #stageHost { width: min(68vw, 660px); }
-  .room-window-frame { width: min(44vw, 440px); top: calc(env(safe-area-inset-top, 0px) + 46px); }
-  .room-woven-rug { width: min(46vw, 480px); bottom: calc(env(safe-area-inset-bottom, 0px) + 146px); }
+  .room-window-frame { width: min(44vw, 440px); top: calc(var(--safe-top) + 46px); }
+  .room-woven-rug { width: min(46vw, 480px); bottom: calc(var(--safe-bottom) + 146px); }
 }
 
 /* Phase 3: Particles, Whisper Pill & Side Orbs */
@@ -776,7 +781,7 @@ section.card pre {
 .room-whisper-pill {
   position: fixed;
   left: 50%;
-  top: calc(env(safe-area-inset-top, 0px) + 56px);
+  top: calc(var(--safe-top) + 56px);
   transform: translateX(-50%) translateY(-6px);
   z-index: 18;
   padding: 6px 14px;
@@ -900,4 +905,87 @@ section.card pre {
   background: color-mix(in srgb, var(--room-accent) 18%, transparent);
   color: var(--room-accent);
   font-weight: 600;
+}
+
+/* v0.4 Phase 1: 19.5:9 one-hand reach, AMOLED burn-in mitigation & HyperOS 3 Keep-Alive card */
+@media (max-width: 520px) and (min-height: 760px) {
+  .room-side-orbs {
+    top: auto;
+    bottom: calc(var(--safe-bottom) + var(--ime-height) + 196px);
+    transform: none;
+  }
+}
+
+@keyframes amoledPixelShift {
+  0%   { translate: 0 0; }
+  25%  { translate: 1px 0; }
+  50%  { translate: 1px 1px; }
+  75%  { translate: 0 1px; }
+  100% { translate: 0 0; }
+}
+
+body[data-room-atmosphere='night'] .room-topbar .room-pill,
+body[data-room-atmosphere='night'] .room-side-orbs {
+  animation: amoledPixelShift 180s steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-room-atmosphere='night'] .room-topbar .room-pill,
+  body[data-room-atmosphere='night'] .room-side-orbs {
+    animation: none;
+  }
+}
+
+.keepalive-card {
+  border-top: 1px solid var(--room-glass-border);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.keepalive-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--room-accent);
+}
+.keepalive-sub {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--room-ink-muted);
+}
+.keepalive-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--room-glass-bg) 75%, transparent);
+  border: 1px solid var(--room-glass-border);
+}
+.keepalive-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.keepalive-badge.ok {
+  color: var(--room-ok);
+  background: color-mix(in srgb, var(--room-ok) 15%, transparent);
+}
+.keepalive-badge.warn {
+  color: var(--room-warn);
+  background: color-mix(in srgb, var(--room-warn) 16%, transparent);
+}
+.keepalive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.keepalive-actions button {
+  border-radius: 10px;
+  min-height: 30px;
+  padding: 5px 10px;
+  font-size: 11.5px;
 }

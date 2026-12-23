@@ -16,6 +16,12 @@ export const CURIOSITY_MAX_TOTAL_LINES = 550;
 export const STAGE_MAX_FILES = 8;
 export const STAGE_MAX_LINES_PER_FILE = 250;
 export const STAGE_MAX_TOTAL_LINES = 1600;
+export const NATIVE_MAX_FILES = 4;
+export const NATIVE_MAX_LINES_PER_FILE = 250;
+export const NATIVE_MAX_TOTAL_LINES = 650;
+export const AMBIENT_MAX_FILES = 5;
+export const AMBIENT_MAX_LINES_PER_FILE = 250;
+export const AMBIENT_MAX_TOTAL_LINES = 900;
 export const NOTEBOOK_MAX_CHARS = 450;
 export const SYSTEM_PROMPT_MAX_CHARS = 1200;
 export const REQUIRED_SCENARIO_COUNT = 6;
@@ -43,8 +49,19 @@ export const SECRET_PATTERNS = [
   { name: 'GitHub PAT', regex: /ghp_[0-9A-Za-z]{20,}/g },
 ];
 
-const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'dist-pages', 'runs']);
-const BINARY_EXTENSIONS = new Set(['.png', '.moc3', '.jpg', '.jpeg', '.gif', '.webp', '.ico']);
+const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'dist-pages', 'runs', '.gradle']);
+const IGNORED_REL_PREFIXES = [
+  'android/.gradle',
+  'android/build',
+  'android/app/build',
+  'android/capacitor-cordova-android-plugins',
+  'android/app/src/main/assets/public',
+];
+const BINARY_EXTENSIONS = new Set([
+  '.png', '.moc3', '.jpg', '.jpeg', '.gif', '.webp', '.ico',
+  '.jar', '.apk', '.aar', '.so', '.dex', '.class', '.zip',
+  '.jks', '.keystore', '.flat', '.ttf', '.otf', '.woff', '.woff2',
+]);
 
 function countLines(text) {
   if (text.length === 0) return 0;
@@ -145,6 +162,34 @@ export function checkStageBudget(stageDir) {
 }
 
 /**
+ * Checks src/native/ file count, per-file line budget, and total line budget.
+ * @param {string} nativeDir
+ */
+export function checkNativeBudget(nativeDir) {
+  return checkDirBudget(
+    nativeDir,
+    'src/native',
+    NATIVE_MAX_FILES,
+    NATIVE_MAX_LINES_PER_FILE,
+    NATIVE_MAX_TOTAL_LINES,
+  );
+}
+
+/**
+ * Checks src/ambient/ file count, per-file line budget, and total line budget.
+ * @param {string} ambientDir
+ */
+export function checkAmbientBudget(ambientDir) {
+  return checkDirBudget(
+    ambientDir,
+    'src/ambient',
+    AMBIENT_MAX_FILES,
+    AMBIENT_MAX_LINES_PER_FILE,
+    AMBIENT_MAX_TOTAL_LINES,
+  );
+}
+
+/**
  * Scans prompt/persona source text for banned negative meta-instruction phrases.
  * @param {string} text
  * @param {string} fileLabel
@@ -183,12 +228,16 @@ export function checkSecretsInText(text, fileLabel = 'text') {
   return { ok: errors.length === 0, errors };
 }
 
-function walkRepoFiles(rootDir, out = []) {
+function walkRepoFiles(rootDir, out = [], repoRoot = rootDir) {
   for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
     if (IGNORED_DIRS.has(entry.name)) continue;
     const full = path.join(rootDir, entry.name);
+    const rel = path.relative(repoRoot, full).replace(/\\/g, '/');
+    if (IGNORED_REL_PREFIXES.some((prefix) => rel === prefix || rel.startsWith(`${prefix}/`))) {
+      continue;
+    }
     if (entry.isDirectory()) {
-      walkRepoFiles(full, out);
+      walkRepoFiles(full, out, repoRoot);
     } else if (entry.isFile()) {
       if (entry.name === '.env' || (entry.name.startsWith('.env.') && entry.name !== '.env.example')) {
         continue;
@@ -296,6 +345,10 @@ export function runGuard(repoRoot) {
   errors.push(...curiosity.errors);
   const stage = checkStageBudget(path.join(repoRoot, 'src', 'stage'));
   errors.push(...stage.errors);
+  const native = checkNativeBudget(path.join(repoRoot, 'src', 'native'));
+  errors.push(...native.errors);
+  const ambient = checkAmbientBudget(path.join(repoRoot, 'src', 'ambient'));
+  errors.push(...ambient.errors);
 
   for (const filename of ['persona.ts', 'prompt.ts']) {
     const target = path.join(repoRoot, 'src', 'core', filename);
@@ -327,7 +380,7 @@ export function runGuard(repoRoot) {
     errors.push(...res.errors);
   }
 
-  return { ok: errors.length === 0, core, proactive, curiosity, stage, scenarios, evalLock, errors };
+  return { ok: errors.length === 0, core, proactive, curiosity, stage, native, ambient, scenarios, evalLock, errors };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -343,6 +396,6 @@ if (isMain) {
   }
   const lockStatus = process.env.ALLOW_EVAL_EDIT === '1' ? 'override' : 'locked';
   console.log(
-    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; curiosity: ${result.curiosity.fileCount}/${CURIOSITY_MAX_FILES} files, ${result.curiosity.totalLines}/${CURIOSITY_MAX_TOTAL_LINES} lines; stage: ${result.stage.fileCount}/${STAGE_MAX_FILES} files, ${result.stage.totalLines}/${STAGE_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; eval-lock: ${lockStatus}; secrets: clean.`,
+    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; curiosity: ${result.curiosity.fileCount}/${CURIOSITY_MAX_FILES} files, ${result.curiosity.totalLines}/${CURIOSITY_MAX_TOTAL_LINES} lines; stage: ${result.stage.fileCount}/${STAGE_MAX_FILES} files, ${result.stage.totalLines}/${STAGE_MAX_TOTAL_LINES} lines; native: ${result.native.fileCount}/${NATIVE_MAX_FILES} files, ${result.native.totalLines}/${NATIVE_MAX_TOTAL_LINES} lines; ambient: ${result.ambient.fileCount}/${AMBIENT_MAX_FILES} files, ${result.ambient.totalLines}/${AMBIENT_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; eval-lock: ${lockStatus}; secrets: clean.`,
   );
 }

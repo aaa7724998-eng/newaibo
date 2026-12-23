@@ -1,16 +1,11 @@
+import { createFrameGovernor, type FrameCapPreference } from './frame-governor.js';
 import type {
-  Live2DController,
-  Live2DControllerOptions,
-  Live2DExpressionId,
-  Live2DModelLike,
-  PixiAppLike,
-  PixiWindow,
-  StageStatus,
-  TickerHook,
+  Live2DController, Live2DControllerOptions, Live2DExpressionId,
+  Live2DModelLike, PixiAppLike, PixiWindow, StageStatus, TickerHook,
 } from './types.js';
 
 export { EXPRESSION_IDS, FACE_PARAM_IDS } from './types.js';
-export type { FaceParamId, Live2DController, Live2DControllerOptions, Live2DExpressionId, StageStatus, TickerHook } from './types.js';
+export type { FaceParamId, FrameCapPreference, FrameGovernorSnapshot, Live2DController, Live2DControllerOptions, Live2DExpressionId, StageStatus, TickerHook } from './types.js';
 
 export function detectWebGLSupport(doc: Document = document): boolean {
   try {
@@ -50,6 +45,9 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
     maxDpr = 1.5,
     runtimeWaitMs = 4200,
     runtimePollMs = 120,
+    idleFps = 28,
+    activeWindowMs = 4000,
+    frameCapPreference = 'auto',
     onStatusChange,
   } = options;
   const win: PixiWindow = options.win ?? (window as unknown as PixiWindow);
@@ -67,6 +65,16 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
   let paused = false;
   let mountPromise: Promise<StageStatus> | null = null;
   const paramOverrides = new Map<string, number>();
+
+  const applyTickerCap = (targetMaxFps: number, tier: string) => {
+    if (pixiApp?.ticker && tier !== 'background') pixiApp.ticker.maxFPS = targetMaxFps;
+  };
+  const governor = createFrameGovernor({
+    idleFps,
+    activeWindowMs,
+    preference: frameCapPreference,
+    onTierChange: (snap) => applyTickerCap(snap.targetMaxFps, snap.tier),
+  });
 
   const setStatus = (next: StageStatus) => {
     if (status !== next) { status = next; onStatusChange?.(next); }
@@ -94,10 +102,10 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
     model.y = rect.height * 0.5;
   };
 
-  const pause = () => { paused = true; pixiApp?.stop?.(); pixiApp?.ticker?.stop?.(); };
+  const pause = () => { paused = true; governor.setBackground(true); pixiApp?.stop?.(); pixiApp?.ticker?.stop?.(); };
   const resume = () => {
     if (destroyed || doc.hidden) return;
-    paused = false; pixiApp?.start?.(); pixiApp?.ticker?.start?.(); fit();
+    paused = false; pixiApp?.start?.(); pixiApp?.ticker?.start?.(); governor.setBackground(false); fit();
   };
   const onVisibilityChange = () => (doc.hidden ? pause() : resume());
 
@@ -113,6 +121,7 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
 
   const resetExpression = () => {
     activeExpression = 'default';
+    governor.boost();
     const em = model?.internalModel?.motionManager?.expressionManager;
     if (!em) return;
     em.resetExpression?.();
@@ -122,6 +131,7 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
 
   const setExpression = async (name: Live2DExpressionId): Promise<boolean> => {
     if (!model || destroyed) return false;
+    governor.boost();
     if (name === 'default') { resetExpression(); return true; }
     try {
       const ok = await model.expression(name);
@@ -184,7 +194,7 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
         if (RO) { resizeObserver = new RO(() => { if (!paused && !doc.hidden) fit(); }); resizeObserver.observe(host); }
         doc.addEventListener('visibilitychange', onVisibilityChange);
         visibilityBound = true;
-        if (doc.hidden) pause(); else paused = false;
+        if (doc.hidden) pause(); else { paused = false; governor.boost(); const s = governor.getSnapshot(); applyTickerCap(s.targetMaxFps, s.tier); }
         setStatus('ready');
         return status;
       } catch {
@@ -203,9 +213,11 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
     resetExpression,
     setParameter: (id, value) => {
       paramOverrides.set(id, value);
+      governor.boost();
       model?.internalModel?.coreModel?.setParameterValueById(id, value);
     },
     setParameters: (params) => {
+      governor.boost();
       for (const [id, value] of Object.entries(params)) {
         paramOverrides.set(id, value);
         model?.internalModel?.coreModel?.setParameterValueById(id, value);
@@ -216,20 +228,18 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
     getParameter: (id) => model?.internalModel?.coreModel?.getParameterValueById?.(id) ?? paramOverrides.get(id) ?? null,
     getParameterOverrides: () => Object.fromEntries(paramOverrides.entries()),
     setTickerHook: (hook) => { tickerHook = hook; },
-    fit,
-    pause,
-    resume,
+    notifyActivity: (ms) => governor.boost(ms),
+    setFrameCapPreference: (pref: FrameCapPreference) => governor.setPreference(pref),
+    getFrameSnapshot: () => governor.getSnapshot(),
+    fit, pause, resume,
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
+      governor.destroy();
       if (visibilityBound) { doc.removeEventListener('visibilitychange', onVisibilityChange); visibilityBound = false; }
-      resizeObserver?.disconnect();
-      resizeObserver = null;
-      tickerHook = null;
-      paramOverrides.clear();
-      destroyPixi();
-      host.innerHTML = '';
-      setStatus('destroyed');
+      resizeObserver?.disconnect(); resizeObserver = null;
+      tickerHook = null; paramOverrides.clear();
+      destroyPixi(); host.innerHTML = ''; setStatus('destroyed');
     },
   };
 }

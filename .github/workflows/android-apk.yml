@@ -1,0 +1,73 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify, build PWA bundle, and sync Capacitor Android
+        run: |
+          npm ci
+          npm run verify
+          npm run build:pages
+          npx cap sync android
+
+      - name: Run Android Kotlin unit tests & build APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "SIGN_MODE=release" >> "$GITHUB_ENV"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP_DIR/release.jks"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP_DIR/release.jks"
+            ./gradlew assembleRelease
+          else
+            echo "SIGN_MODE=debug" >> "$GITHUB_ENV"
+            ./gradlew assembleDebug
+          fi
+
+      - name: Collect APK artifact
+        run: |
+          mkdir -p release-out
+          if [ "$SIGN_MODE" = "release" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk release-out/newaibo-release.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk release-out/newaibo-debug.apk
+          fi
+          ls -lh release-out/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: newaibo-android-apk
+          path: release-out/*.apk

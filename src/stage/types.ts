@@ -1,3 +1,5 @@
+import type { FrameCapPreference, FrameGovernorSnapshot } from './frame-governor.js';
+
 export const EXPRESSION_IDS = [
   '1desk',
   '2mic',
@@ -73,8 +75,11 @@ export interface Live2DModelLike {
   destroy: () => void;
 }
 
+export type { FrameCapPreference, FrameGovernorSnapshot };
+
 export interface PixiTickerLike {
   deltaMS?: number;
+  maxFPS?: number;
   start: () => void;
   stop: () => void;
   add?: (fn: (delta: number) => void) => void;
@@ -111,6 +116,9 @@ export interface Live2DControllerOptions {
   maxDpr?: number;
   runtimeWaitMs?: number;
   runtimePollMs?: number;
+  idleFps?: number;
+  activeWindowMs?: number;
+  frameCapPreference?: FrameCapPreference;
   win?: PixiWindow;
   doc?: Document;
   onStatusChange?: (status: StageStatus) => void;
@@ -131,6 +139,9 @@ export interface Live2DController {
   getParameter: (id: string) => number | null;
   getParameterOverrides: () => Record<string, number>;
   setTickerHook: (hook: TickerHook | null) => void;
+  notifyActivity: (durationMs?: number) => void;
+  setFrameCapPreference: (pref: FrameCapPreference) => void;
+  getFrameSnapshot: () => FrameGovernorSnapshot;
   fit: () => void;
   pause: () => void;
   resume: () => void;

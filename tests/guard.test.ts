@@ -4,24 +4,33 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  AMBIENT_MAX_FILES,
+  AMBIENT_MAX_LINES_PER_FILE,
+  AMBIENT_MAX_TOTAL_LINES,
   CORE_MAX_FILES,
   CORE_MAX_LINES_PER_FILE,
   CURIOSITY_MAX_FILES,
   CURIOSITY_MAX_LINES_PER_FILE,
   CURIOSITY_MAX_TOTAL_LINES,
+  NATIVE_MAX_FILES,
+  NATIVE_MAX_LINES_PER_FILE,
+  NATIVE_MAX_TOTAL_LINES,
   PROACTIVE_MAX_FILES,
   PROACTIVE_MAX_LINES_PER_FILE,
   PROACTIVE_MAX_TOTAL_LINES,
   STAGE_MAX_FILES,
   STAGE_MAX_LINES_PER_FILE,
   STAGE_MAX_TOTAL_LINES,
+  checkAmbientBudget,
   checkCoreBudget,
   checkCuriosityBudget,
   checkLockedEvalFiles,
+  checkNativeBudget,
   checkNegativePromptRules,
   checkProactiveBudget,
   checkSecretsInText,
   checkStageBudget,
+  runGuard,
 } from '../scripts/guard.mjs';
 
 const tempDirs: string[] = [];
@@ -166,5 +175,71 @@ describe('guard checks', () => {
     fs.writeFileSync(rubric, 'export const v = 2;\n');
     expect(checkLockedEvalFiles(dir, {}).ok).toBe(false);
     expect(checkLockedEvalFiles(dir, { ALLOW_EVAL_EDIT: '1' }).ok).toBe(true);
+  });
+
+  it('enforces src/native and src/ambient budgets', () => {
+    const nativeDir = makeTempDir();
+    for (let i = 1; i <= NATIVE_MAX_FILES + 1; i += 1) {
+      fs.writeFileSync(path.join(nativeDir, `n${i}.ts`), 'export const x = 1;\n');
+    }
+    expect(checkNativeBudget(nativeDir).ok).toBe(false);
+
+    const nativeBig = makeTempDir();
+    fs.writeFileSync(
+      path.join(nativeBig, 'big.ts'),
+      Array(NATIVE_MAX_LINES_PER_FILE + 1).fill('export const x = 1;').join('\n'),
+    );
+    expect(checkNativeBudget(nativeBig).ok).toBe(false);
+
+    const nativeTotal = makeTempDir();
+    for (let i = 1; i <= 3; i += 1) {
+      fs.writeFileSync(path.join(nativeTotal, `n${i}.ts`), Array(230).fill('export const x = 1;').join('\n'));
+    }
+    const nativeTotalRes = checkNativeBudget(nativeTotal);
+    expect(nativeTotalRes.ok).toBe(false);
+    expect(nativeTotalRes.errors.some((e) => e.includes(`limit: ${NATIVE_MAX_TOTAL_LINES}`))).toBe(true);
+
+    const ambientDir = makeTempDir();
+    for (let i = 1; i <= AMBIENT_MAX_FILES + 1; i += 1) {
+      fs.writeFileSync(path.join(ambientDir, `a${i}.ts`), 'export const x = 1;\n');
+    }
+    expect(checkAmbientBudget(ambientDir).ok).toBe(false);
+
+    const ambientBig = makeTempDir();
+    fs.writeFileSync(
+      path.join(ambientBig, 'big.ts'),
+      Array(AMBIENT_MAX_LINES_PER_FILE + 1).fill('export const x = 1;').join('\n'),
+    );
+    expect(checkAmbientBudget(ambientBig).ok).toBe(false);
+
+    const ambientTotal = makeTempDir();
+    for (let i = 1; i <= 4; i += 1) {
+      fs.writeFileSync(path.join(ambientTotal, `a${i}.ts`), Array(240).fill('export const x = 1;').join('\n'));
+    }
+    const ambientTotalRes = checkAmbientBudget(ambientTotal);
+    expect(ambientTotalRes.ok).toBe(false);
+    expect(ambientTotalRes.errors.some((e) => e.includes(`limit: ${AMBIENT_MAX_TOTAL_LINES}`))).toBe(true);
+  });
+
+  it('ignores android/.gradle and android/app/build during secret scanning', () => {
+    const repo = makeTempDir();
+    const scenariosDir = path.join(repo, 'eval', 'scenarios');
+    fs.mkdirSync(scenariosDir, { recursive: true });
+    for (let i = 1; i <= 6; i += 1) {
+      fs.writeFileSync(
+        path.join(scenariosDir, `0${i}.json`),
+        JSON.stringify({ initialNotebook: 'clean', turns: 4 }),
+      );
+    }
+    const fakeKey = ['AI', 'za', 'FakeBuildArtifactKey1234567890'].join('');
+    for (const relDir of ['android/.gradle/cache', 'android/app/build/outputs']) {
+      const target = path.join(repo, relDir);
+      fs.mkdirSync(target, { recursive: true });
+      fs.writeFileSync(path.join(target, 'artifact.txt'), `KEY=${fakeKey}\n`);
+    }
+    const res = runGuard(repo);
+    expect(res.ok).toBe(true);
+    expect(res.native.fileCount).toBe(0);
+    expect(res.ambient.fileCount).toBe(0);
   });
 });

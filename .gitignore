@@ -13,3 +13,12 @@ eval/LATEST-REPORT.html
 data/incidents/
 *.log
 .DS_Store
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+release-out/
+*.apk
+*.jks
+*.keystore

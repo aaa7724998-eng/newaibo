@@ -6,23 +6,28 @@ import { AFFECT_EMOTIONS, AFFECT_LABELS, inferAffect } from '../stage/affect.js'
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
 import { createExpressionBlender, type ExpressionBlenderSnapshot } from '../stage/expression-blender.js';
 import { createStageInteractions, DAILY_TREATS } from '../stage/interactions.js';
+import { createNativeBridge } from '../native/bridge.js';
 import { createLive2DController } from '../stage/live2d-controller.js';
 import { createParticleLayer } from '../stage/particles.js';
 import { createPwaProactiveController } from './proactive.js';
 import {
   exportBackupJson,
+  loadDevicePrefs,
   loadHistory,
   loadLastDiff,
   loadLastTrace,
   loadNotebook,
   loadSettings,
   parseBackupJson,
+  saveDevicePrefs,
   saveHistory,
   saveLastDiff,
   saveLastTrace,
   saveNotebook,
   saveSettings,
+  type FrameCapPreference,
   type PwaChatTurn,
+  type PwaDevicePrefs,
   type PwaSettings,
   type ReasoningEffort,
 } from './storage.js';
@@ -45,6 +50,13 @@ const apiKeyInput = $<HTMLInputElement>('cfgApiKey');
 const baseUrlInput = $<HTMLInputElement>('cfgBaseUrl');
 const modelInput = $<HTMLInputElement>('cfgModel');
 const effortSelect = $<HTMLSelectElement>('cfgEffort');
+const frameCapSelect = $<HTMLSelectElement>('cfgFrameCap');
+const hapticsEnabledInput = $<HTMLInputElement>('cfgHapticsEnabled');
+const keepAliveCard = $('keepAliveCard');
+const kaDeviceInfo = $('kaDeviceInfo');
+const kaNotifStatus = $('kaNotifStatus');
+const kaBatteryStatus = $('kaBatteryStatus');
+const kaDndStatus = $('kaDndStatus');
 const proactiveEnabledInput = $<HTMLInputElement>('cfgProactiveEnabled');
 const quietEnabledInput = $<HTMLInputElement>('cfgQuietEnabled');
 const quietStartInput = $<HTMLInputElement>('cfgQuietStart');
@@ -57,6 +69,8 @@ const importFileInput = $<HTMLInputElement>('importFile');
 const toastEl = $('toast');
 
 const storage = window.localStorage;
+const native = createNativeBridge();
+let devicePrefs: PwaDevicePrefs = loadDevicePrefs(storage);
 let settings: PwaSettings = loadSettings(storage);
 let history: PwaChatTurn[] = loadHistory(storage);
 let lastTrace: TurnTrace | null = loadLastTrace(storage);
@@ -133,6 +147,9 @@ const proactive = createPwaProactiveController({
       SOURCE_LABELS[event.turn.proactive?.source || ''] || '',
     );
     triggerSpeechAffect(event.turn.content, true, event.turn.proactive?.source);
+    live2d.notifyActivity();
+    void native.haptic('proactive');
+    void syncNativeProactive();
     renderXray();
     showToast('Aibo 主動傳了一則訊息');
   },
@@ -299,12 +316,86 @@ function renderXray(): void {
   renderProactivePanel();
 }
 
+function setBadge(el: HTMLElement, ok: boolean, okText: string, warnText: string): void {
+  el.textContent = ok ? okText : warnText;
+  el.className = ok ? 'keepalive-badge ok' : 'keepalive-badge warn';
+}
+
+async function refreshKeepAliveCard(): Promise<void> {
+  if (!native.isNative) {
+    keepAliveCard.hidden = true;
+    return;
+  }
+  keepAliveCard.hidden = false;
+  const st = await native.getKeepAliveStatus();
+  const brand = st.isXiaomiHyperOs ? 'HyperOS / 小米系裝置' : `${st.manufacturer} 裝置`;
+  kaDeviceInfo.textContent = `${brand}（${st.model} · Android API ${st.sdkInt}）· 建議開啟「自啟動」與「省電無限制」以確保鎖屏推播。`;
+  setBadge(kaNotifStatus, st.notificationsGranted, '已允許', '未允許');
+  setBadge(kaBatteryStatus, st.isIgnoringBatteryOptimizations, '無限制', '受系統限制');
+  setBadge(kaDndStatus, !st.dndActive, '正常提醒', '勿擾靜默中');
+}
+
+async function syncNativeProactive(): Promise<void> {
+  if (!native.isNative) return;
+  const p = proactive.getStatus();
+  const recent = history.slice(-6).map((t) => ({ role: t.role, content: t.content }));
+  await native.syncBackgroundProactive({
+    enabled: p.enabled,
+    quietEnabled: p.quietHours.enabled,
+    quietStartHour: p.quietHours.startHour,
+    quietEndHour: p.quietHours.endHour,
+    allowSilence: p.allowSilence,
+    unansweredStreak: p.unansweredStreak,
+    maxUnansweredStreak: p.maxUnansweredStreak,
+    nextAllowedAt: p.nextAllowedAt,
+    lastActivityAt: p.lastActivityAt,
+    idleThresholdMs: p.idleThresholdMs,
+    baseUrl: settings.baseUrl,
+    model: settings.model,
+    reasoningEffort: settings.reasoningEffort,
+    notebook: session.getNotebook(),
+    recentTurnsJson: JSON.stringify(recent),
+  });
+}
+
+async function drainPendingNativeProactive(): Promise<void> {
+  if (!native.isNative) return;
+  const pending = await native.consumePendingProactiveMessages();
+  if (pending.length === 0) return;
+  let nextId = Math.max(0, ...history.map((t) => t.proactive?.eventId ?? 0));
+  for (const item of pending) {
+    nextId += 1;
+    history.push({
+      role: 'assistant',
+      content: item.content,
+      timestamp: item.createdAt,
+      proactive: {
+        eventId: nextId,
+        source: item.source,
+        reason: item.reason,
+        idleMinutes: 0,
+        createdAt: item.createdAt,
+      },
+    });
+  }
+  saveHistory(storage, history);
+  const latest = pending[pending.length - 1];
+  renderHistory(false, false);
+  updateLatestOverlay(latest.content, true, SOURCE_LABELS[latest.source] || '');
+  triggerSpeechAffect(latest.content, true, latest.source);
+  live2d.notifyActivity();
+  renderXray();
+  showToast(`收到 ${pending.length} 則 Aibo 背景訊息`);
+}
+
 function openSettings(): void {
   const pStatus = proactive.getStatus();
   apiKeyInput.value = settings.apiKey;
   baseUrlInput.value = settings.baseUrl;
   modelInput.value = settings.model;
   effortSelect.value = settings.reasoningEffort;
+  frameCapSelect.value = devicePrefs.frameCap;
+  hapticsEnabledInput.checked = devicePrefs.hapticsEnabled;
   proactiveEnabledInput.checked = pStatus.enabled;
   quietEnabledInput.checked = pStatus.quietHours.enabled;
   quietStartInput.value = String(pStatus.quietHours.startHour);
@@ -312,6 +403,7 @@ function openSettings(): void {
   quietTzEl.textContent = pStatus.quietHours.timeZone;
   testResultEl.textContent = '';
   testResultEl.className = 'test-result';
+  void refreshKeepAliveCard();
   settingsModal.classList.add('open');
 }
 
@@ -340,6 +432,7 @@ async function handleSend(): Promise<void> {
   busy = true;
   activityEpoch += 1;
   proactive.notifyUserActivity();
+  live2d.notifyActivity();
   sendBtn.disabled = true;
   latestOverlayEl.classList.remove('is-proactive-glow');
   inputEl.value = '';
@@ -367,6 +460,8 @@ async function handleSend(): Promise<void> {
     saveLastTrace(storage, lastTrace);
     renderHistory(false, false);
     triggerSpeechAffect(result.reply, false);
+    live2d.notifyActivity();
+    void syncNativeProactive();
     renderXray();
   } catch (err) {
     history.pop();
@@ -482,15 +577,30 @@ toggleKeyBtn.addEventListener('click', () => {
   toggleKeyBtn.textContent = show ? '隱藏' : '顯示';
 });
 
-$('settingsForm').addEventListener('submit', (e) => {
+$('settingsForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  settings = {
-    apiKey: apiKeyInput.value.trim(),
-    baseUrl: baseUrlInput.value.trim().replace(/\/+$/, '') || DEFAULT_BASE_URL,
-    model: modelInput.value.trim() || DEFAULT_CHAT_MODEL,
-    reasoningEffort: (effortSelect.value as ReasoningEffort) || 'none',
+  const rawKey = apiKeyInput.value.trim();
+  const baseUrl = baseUrlInput.value.trim().replace(/\/+$/, '') || DEFAULT_BASE_URL;
+  const model = modelInput.value.trim() || DEFAULT_CHAT_MODEL;
+  const reasoningEffort = (effortSelect.value as ReasoningEffort) || 'none';
+  devicePrefs = {
+    frameCap: frameCapSelect.value === '60' ? '60' : 'auto' as FrameCapPreference,
+    hapticsEnabled: hapticsEnabledInput.checked,
   };
-  saveSettings(storage, settings);
+  saveDevicePrefs(storage, devicePrefs);
+  live2d.setFrameCapPreference(devicePrefs.frameCap);
+  void native.setHapticsEnabled(devicePrefs.hapticsEnabled);
+
+  if (native.isNative) {
+    if (rawKey) await native.saveApiKey(rawKey);
+    else await native.clearApiKey();
+    settings = { apiKey: rawKey, baseUrl, model, reasoningEffort };
+    // Never keep plaintext API key in WebView localStorage when AndroidKeyStore is active.
+    saveSettings(storage, { apiKey: '', baseUrl, model, reasoningEffort });
+  } else {
+    settings = { apiKey: rawKey, baseUrl, model, reasoningEffort };
+    saveSettings(storage, settings);
+  }
   proactive.updateConfig({
     enabled: proactiveEnabledInput.checked,
     quietHours: {
@@ -500,11 +610,12 @@ $('settingsForm').addEventListener('submit', (e) => {
     },
   });
   session = createSession(session.getNotebook());
+  void syncNativeProactive();
   updateHeaderStatus();
   renderHistory(false, false);
   renderXray();
   closeSettings();
-  showToast('設定已儲存於此裝置瀏覽器');
+  showToast(native.isNative ? '設定已儲存（金鑰以 Keystore 加密）' : '設定已儲存於此裝置瀏覽器');
 });
 
 testConnBtn.addEventListener('click', async () => {
@@ -589,8 +700,8 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// Register minimal same-origin static shell Service Worker with automatic update reload
-if ('serviceWorker' in navigator) {
+// Register minimal same-origin static shell Service Worker (Web/PWA only; Android uses bundled assets)
+if (!native.isNative && 'serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   if (hadController) {
     let reloaded = false;
@@ -631,8 +742,12 @@ function showWhisper(text: string): void {
   whisperTimer = window.setTimeout(() => whisperEl.classList.remove('show'), 3200);
 }
 
-const live2d = createLive2DController({ host: stageHost });
+const live2d = createLive2DController({
+  host: stageHost,
+  frameCapPreference: devicePrefs.frameCap,
+});
 void live2d.mount();
+stageHost.addEventListener('pointerdown', () => live2d.notifyActivity());
 
 const affectEl = $('xAffect');
 const affectPreviewEl = $('affectPreviewBtns');
@@ -673,6 +788,9 @@ const interactions = createStageInteractions({
   particles,
   attachTicker: false,
   onInteraction: (ev) => {
+    live2d.notifyActivity();
+    if (ev.kind === 'head-pat') void native.haptic('pat');
+    else if (ev.kind === 'feed') void native.haptic('feed');
     showWhisper(ev.whisper);
     blender.applyAffect(inferAffect({
       interactionKind: ev.kind,
@@ -697,7 +815,10 @@ for (const emo of AFFECT_EMOTIONS) {
   btn.className = 'affect-preview-btn';
   btn.dataset.emotion = emo;
   btn.textContent = `${AFFECT_LABELS[emo]} ${emo}`;
-  btn.addEventListener('click', () => blender.previewEmotion(emo, emo === 'neutral' ? 0 : 0.88));
+  btn.addEventListener('click', () => {
+    live2d.notifyActivity();
+    blender.previewEmotion(emo, emo === 'neutral' ? 0 : 0.88);
+  });
   affectPreviewEl.appendChild(btn);
   previewBtns.set(emo, btn);
 }
@@ -719,6 +840,7 @@ for (const treat of DAILY_TREATS) {
   btn.textContent = `${treat.emoji} ${treat.label}`;
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
+    live2d.notifyActivity();
     interactions.feed(treat.id);
     closeTreatTray();
   });
@@ -726,6 +848,7 @@ for (const treat of DAILY_TREATS) {
 }
 $('btnQuickPat').addEventListener('click', (e) => {
   e.stopPropagation();
+  live2d.notifyActivity();
   interactions.triggerZone('head-pat', 50, 24);
   closeTreatTray();
 });
@@ -736,13 +859,77 @@ treatBtn.addEventListener('click', (e) => {
 });
 document.addEventListener('click', closeTreatTray);
 
+// HyperOS 3 Keep-Alive health check buttons
+$('btnKaNotif').addEventListener('click', async () => {
+  const granted = await native.requestNotificationPermission();
+  showToast(granted ? '已允許通知權限' : '通知權限尚未開啟', !granted);
+  await refreshKeepAliveCard();
+});
+$('btnKaBattery').addEventListener('click', async () => {
+  await native.openBatteryOptimizationSettings();
+});
+$('btnKaAutostart').addEventListener('click', async () => {
+  await native.openHyperOsAutostartSettings();
+});
+$('btnKaPower').addEventListener('click', async () => {
+  await native.openHyperOsBatterySaverSettings();
+});
+$('btnKaTestPush').addEventListener('click', async () => {
+  await syncNativeProactive();
+  const ok = await native.triggerTestBackgroundPush();
+  showToast(ok ? '已排入背景測試推播，幾秒後會出現在通知欄' : '無法排入測試推播', !ok);
+});
+$('btnKaRefresh').addEventListener('click', () => void refreshKeepAliveCard());
+
+window.addEventListener('aibo:open-proactive', () => {
+  void drainPendingNativeProactive();
+  setActiveDrawer('chat');
+});
+
+native.onAppStateChange((isActive) => {
+  if (!isActive) {
+    live2d.pause();
+    void syncNativeProactive();
+    if (history.length > 0 && settings.apiKey) void handleFlush(true);
+  } else {
+    room.refresh();
+    live2d.resume();
+    void drainPendingNativeProactive();
+    void proactive.wakeAndCheck();
+  }
+});
+
 (window as unknown as { __stageDebug?: unknown }).__stageDebug = {
-  room, live2d, particles, interactions, blender, inferAffect,
+  room, live2d, particles, interactions, blender, inferAffect, native,
 };
+
+async function bootstrapNativeState(): Promise<void> {
+  if (!native.isNative) return;
+  await native.applyInitialInsets();
+  await native.setHapticsEnabled(devicePrefs.hapticsEnabled);
+  const legacyWebKey = settings.apiKey.trim();
+  const loaded = await native.loadApiKey(legacyWebKey);
+  if (loaded.apiKey) {
+    settings = { ...settings, apiKey: loaded.apiKey };
+    if (legacyWebKey) {
+      saveSettings(storage, { ...settings, apiKey: '' });
+    }
+  } else if (legacyWebKey) {
+    await native.saveApiKey(legacyWebKey);
+    saveSettings(storage, { ...settings, apiKey: '' });
+  }
+  session = createSession(session.getNotebook());
+  updateHeaderStatus();
+  renderHistory(initialHasHistory, false);
+  await drainPendingNativeProactive();
+  await syncNativeProactive();
+  await refreshKeepAliveCard();
+}
 
 // Initial render (default: Room Companion Mode, drawers closed)
 updateHeaderStatus();
 renderHistory(initialHasHistory, false);
 renderXray();
 proactive.start();
+void bootstrapNativeState();
 window.setInterval(renderProactivePanel, 1000);

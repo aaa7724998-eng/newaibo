@@ -1,0 +1,210 @@
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+
+export type HapticKind = 'pat' | 'feed' | 'proactive';
+export type SecretStorageMode = 'keystore' | 'fallback' | 'empty' | 'web';
+
+export interface KeepAliveStatus {
+  isIgnoringBatteryOptimizations: boolean;
+  notificationsGranted: boolean;
+  dndActive: boolean;
+  hapticsEnabled: boolean;
+  isXiaomiHyperOs: boolean;
+  manufacturer: string;
+  model: string;
+  sdkInt: number;
+}
+
+export interface WindowInsets {
+  top: number;
+  bottom: number;
+  ime: number;
+}
+
+export interface PendingProactiveMessage {
+  content: string;
+  source: 'idle' | 'curiosity' | 'unfinished';
+  reason: string;
+  createdAt: string;
+}
+
+export interface BackgroundSyncPayload {
+  enabled: boolean;
+  quietEnabled: boolean;
+  quietStartHour: number;
+  quietEndHour: number;
+  allowSilence: boolean;
+  unansweredStreak: number;
+  maxUnansweredStreak: number;
+  nextAllowedAt: number;
+  lastActivityAt: number;
+  idleThresholdMs: number;
+  baseUrl: string;
+  model: string;
+  reasoningEffort: string;
+  notebook: string;
+  recentTurnsJson: string;
+  curiosityHint?: string;
+}
+
+export interface AiboDeviceNativePlugin {
+  saveApiKey(opts: { apiKey: string }): Promise<{ storageMode: SecretStorageMode }>;
+  loadApiKey(): Promise<{ apiKey: string; storageMode: SecretStorageMode }>;
+  clearApiKey(): Promise<{ cleared: boolean }>;
+  setHapticsEnabled(opts: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  haptic(opts: { kind: HapticKind }): Promise<{ played: boolean }>;
+  getKeepAliveStatus(): Promise<KeepAliveStatus>;
+  requestNotificationPermission(): Promise<{ granted: boolean }>;
+  openBatteryOptimizationSettings(): Promise<{ opened: boolean }>;
+  openHyperOsAutostartSettings(): Promise<{ opened: boolean }>;
+  openHyperOsBatterySaverSettings(): Promise<{ opened: boolean }>;
+  getWindowInsets(): Promise<WindowInsets>;
+  addListener(eventName: 'appStateChange', listenerFunc: (state: { isActive: boolean }) => void): Promise<PluginListenerHandle>;
+}
+
+export interface AiboProactiveNativePlugin {
+  syncState(payload: BackgroundSyncPayload): Promise<{ synced: boolean; enabled: boolean }>;
+  consumePendingMessages(): Promise<{ messages: PendingProactiveMessage[] }>;
+  triggerTestNotification(): Promise<{ enqueued: boolean }>;
+  getBackgroundStatus(): Promise<{ enabled: boolean; lastRunAt: number; lastSkipReason: string; pendingCount: number }>;
+}
+
+export interface NativeBridgeDeps {
+  isNativePlatform?: () => boolean;
+  getPlatform?: () => string;
+  devicePlugin?: AiboDeviceNativePlugin;
+  proactivePlugin?: AiboProactiveNativePlugin;
+  rootStyle?: { setProperty: (name: string, value: string) => void } | null;
+}
+
+export interface NativeBridge {
+  readonly isNative: boolean;
+  readonly platform: string;
+  loadApiKey(fallbackWebKey?: string): Promise<{ apiKey: string; storageMode: SecretStorageMode }>;
+  saveApiKey(apiKey: string): Promise<SecretStorageMode>;
+  clearApiKey(): Promise<void>;
+  haptic(kind: HapticKind): Promise<boolean>;
+  setHapticsEnabled(enabled: boolean): Promise<void>;
+  getKeepAliveStatus(): Promise<KeepAliveStatus>;
+  requestNotificationPermission(): Promise<boolean>;
+  openBatteryOptimizationSettings(): Promise<boolean>;
+  openHyperOsAutostartSettings(): Promise<boolean>;
+  openHyperOsBatterySaverSettings(): Promise<boolean>;
+  syncBackgroundProactive(payload: BackgroundSyncPayload): Promise<boolean>;
+  consumePendingProactiveMessages(): Promise<PendingProactiveMessage[]>;
+  triggerTestBackgroundPush(): Promise<boolean>;
+  applyInitialInsets(): Promise<WindowInsets | null>;
+  onAppStateChange(cb: (isActive: boolean) => void): () => void;
+}
+
+const DEFAULT_KEEP_ALIVE: KeepAliveStatus = {
+  isIgnoringBatteryOptimizations: true,
+  notificationsGranted: true,
+  dndActive: false,
+  hapticsEnabled: true,
+  isXiaomiHyperOs: false,
+  manufacturer: 'web',
+  model: 'browser',
+  sdkInt: 0,
+};
+
+let cachedDevice: AiboDeviceNativePlugin | null = null;
+let cachedProactive: AiboProactiveNativePlugin | null = null;
+
+const getDevice = () => (cachedDevice ??= registerPlugin<AiboDeviceNativePlugin>('AiboDevice'));
+const getProactive = () => (cachedProactive ??= registerPlugin<AiboProactiveNativePlugin>('AiboProactive'));
+const normalizeSource = (raw: unknown): PendingProactiveMessage['source'] =>
+  raw === 'curiosity' || raw === 'unfinished' ? raw : 'idle';
+
+async function safeRun<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await fn();
+  } catch {
+    return fallback;
+  }
+}
+
+export function createNativeBridge(deps: NativeBridgeDeps = {}): NativeBridge {
+  let detectedPlatform = 'web';
+  let isNative = false;
+  try {
+    detectedPlatform = deps.getPlatform?.() ?? Capacitor.getPlatform();
+    isNative = Boolean((deps.isNativePlatform?.() ?? Capacitor.isNativePlatform()) && detectedPlatform === 'android');
+  } catch {
+    isNative = false;
+  }
+  const platform = isNative ? 'android' : detectedPlatform;
+  const device = isNative ? (deps.devicePlugin ?? getDevice()) : null;
+  const proactive = isNative ? (deps.proactivePlugin ?? getProactive()) : null;
+  const rootStyle = () =>
+    deps.rootStyle !== undefined ? deps.rootStyle : (typeof document !== 'undefined' ? document.documentElement?.style ?? null : null);
+
+  return {
+    isNative,
+    platform,
+    loadApiKey: async (fallbackWebKey = '') => {
+      if (!device) return { apiKey: fallbackWebKey.trim(), storageMode: 'web' };
+      return safeRun(async () => {
+        const res = await device.loadApiKey();
+        return { apiKey: typeof res.apiKey === 'string' ? res.apiKey.trim() : '', storageMode: res.storageMode ?? 'empty' };
+      }, { apiKey: fallbackWebKey.trim(), storageMode: 'fallback' });
+    },
+    saveApiKey: async (apiKey) =>
+      device ? safeRun(async () => (await device.saveApiKey({ apiKey: apiKey.trim() })).storageMode ?? 'keystore', 'fallback') : 'web',
+    clearApiKey: async () => { if (device) await safeRun(() => device.clearApiKey(), undefined); },
+    haptic: async (kind) => (device ? safeRun(async () => Boolean((await device.haptic({ kind })).played), false) : false),
+    setHapticsEnabled: async (enabled) => { if (device) await safeRun(() => device.setHapticsEnabled({ enabled }), undefined); },
+    getKeepAliveStatus: async () => (device ? safeRun(() => device.getKeepAliveStatus(), { ...DEFAULT_KEEP_ALIVE }) : { ...DEFAULT_KEEP_ALIVE }),
+    requestNotificationPermission: async () =>
+      device ? safeRun(async () => Boolean((await device.requestNotificationPermission()).granted), false) : true,
+    openBatteryOptimizationSettings: async () =>
+      device ? safeRun(async () => Boolean((await device.openBatteryOptimizationSettings()).opened), false) : false,
+    openHyperOsAutostartSettings: async () =>
+      device ? safeRun(async () => Boolean((await device.openHyperOsAutostartSettings()).opened), false) : false,
+    openHyperOsBatterySaverSettings: async () =>
+      device ? safeRun(async () => Boolean((await device.openHyperOsBatterySaverSettings()).opened), false) : false,
+    syncBackgroundProactive: async (payload) =>
+      proactive ? safeRun(async () => Boolean((await proactive.syncState(payload)).synced), false) : false,
+    consumePendingProactiveMessages: async () => {
+      if (!proactive) return [];
+      return safeRun(async () => {
+        const res = await proactive.consumePendingMessages();
+        const list = Array.isArray(res?.messages) ? res.messages : [];
+        return list
+          .filter((m) => typeof m?.content === 'string' && m.content.trim().length > 0)
+          .map((m) => ({
+            content: m.content.trim(),
+            source: normalizeSource(m.source),
+            reason: typeof m.reason === 'string' ? m.reason : '背景排程主動問候',
+            createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
+          }));
+      }, []);
+    },
+    triggerTestBackgroundPush: async () =>
+      proactive ? safeRun(async () => Boolean((await proactive.triggerTestNotification()).enqueued), false) : false,
+    applyInitialInsets: async () => {
+      if (!device) return null;
+      return safeRun(async () => {
+        const insets = await device.getWindowInsets();
+        const style = rootStyle();
+        if (style) {
+          style.setProperty('--safe-top', `${Math.max(0, Math.round(insets.top || 0))}px`);
+          style.setProperty('--safe-bottom', `${Math.max(0, Math.round(insets.bottom || 0))}px`);
+          style.setProperty('--ime-height', `${Math.max(0, Math.round(insets.ime || 0))}px`);
+        }
+        return insets;
+      }, null);
+    },
+    onAppStateChange: (cb) => {
+      if (!device) return () => {};
+      let handle: PluginListenerHandle | null = null;
+      let disposed = false;
+      void device.addListener('appStateChange', (state) => { if (!disposed) cb(Boolean(state?.isActive)); })
+        .then((h) => { if (disposed) void h.remove(); else handle = h; })
+        .catch(() => {});
+      return () => {
+        disposed = true;
+        if (handle) void handle.remove();
+      };
+    },
+  };
+}
