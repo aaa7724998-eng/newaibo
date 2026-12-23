@@ -2,279 +2,157 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>newaibo — Glass-Box Chat & X-Ray</title>
-  <style>
-    :root {
-      --bg: #0f1115;
-      --panel: #161a22;
-      --panel-alt: #1d232e;
-      --border: #2a3242;
-      --text: #e6eaf2;
-      --muted: #8b95a7;
-      --accent: #6aa9ff;
-      --user-bg: #243b5e;
-      --bot-bg: #202633;
-      --ok: #4fd1a5;
-      --warn: #f5b971;
-      font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      height: 100vh;
-      display: flex;
-      flex-direction: column;
-    }
-    header {
-      height: 48px;
-      padding: 0 16px;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      background: var(--panel);
-      flex-shrink: 0;
-    }
-    header .title { font-weight: 600; font-size: 14px; letter-spacing: 0.3px; }
-    header .subtitle { color: var(--muted); font-size: 12px; margin-left: 8px; }
-    .toolbar { display: flex; gap: 8px; }
-    button {
-      background: var(--panel-alt);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 6px 10px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    button:hover { border-color: var(--accent); }
-    button.primary { background: #26508a; border-color: #366bb5; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    main {
-      flex: 1;
-      display: grid;
-      grid-template-columns: 1fr 440px;
-      min-height: 0;
-    }
-    main.xray-hidden { grid-template-columns: 1fr; }
-    main.xray-hidden #xray { display: none; }
-    #chat {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      border-right: 1px solid var(--border);
-    }
-    #messages {
-      flex: 1;
-      overflow-y: auto;
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .bubble {
-      max-width: 78%;
-      padding: 10px 14px;
-      border-radius: 12px;
-      line-height: 1.55;
-      font-size: 14px;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .bubble.user { align-self: flex-end; background: var(--user-bg); }
-    .bubble.assistant { align-self: flex-start; background: var(--bot-bg); border: 1px solid var(--border); }
-    .bubble.assistant.proactive { border-color: #4f7ab8; background: #1d2638; }
-    .proactive-badge {
-      display: inline-block;
-      font-size: 10.5px;
-      font-weight: 600;
-      color: #a9ccff;
-      background: rgba(106, 169, 255, 0.16);
-      border: 1px solid rgba(106, 169, 255, 0.35);
-      border-radius: 999px;
-      padding: 1px 8px;
-      margin-bottom: 5px;
-    }
-    .proactive-reason { font-size: 11px; color: var(--muted); margin-top: 4px; }
-    .empty { color: var(--muted); font-size: 13px; text-align: center; margin-top: 40px; }
-    #composer {
-      padding: 12px 16px;
-      border-top: 1px solid var(--border);
-      display: flex;
-      gap: 8px;
-      background: var(--panel);
-    }
-    #input {
-      flex: 1;
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-      font-size: 14px;
-      outline: none;
-    }
-    #input:focus { border-color: var(--accent); }
-    #xray {
-      background: var(--panel);
-      overflow-y: auto;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .metrics {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 8px;
-    }
-    .metric {
-      background: var(--panel-alt);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 10px;
-    }
-    .metric .label { font-size: 11px; color: var(--muted); }
-    .metric .val { font-size: 13px; font-weight: 600; margin-top: 2px; }
-    .metric .val.ok { color: var(--ok); }
-    .metric .val.warn { color: var(--warn); }
-    section.card {
-      background: var(--panel-alt);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px;
-    }
-    section.card h3 {
-      margin: 0 0 8px 0;
-      font-size: 12px;
-      color: var(--accent);
-      font-weight: 600;
-    }
-    pre {
-      margin: 0;
-      white-space: pre-wrap;
-      word-break: break-word;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11.5px;
-      line-height: 1.45;
-      color: #d6dde9;
-      max-height: 240px;
-      overflow-y: auto;
-    }
-    .diff-grid { display: grid; gap: 6px; }
-    .diff-tag { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
-    .diff-box {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 6px 8px;
-    }
-    .proactive-controls {
-      margin-top: 8px;
-      padding-top: 8px;
-      border-top: 1px solid var(--border);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px 10px;
-      align-items: center;
-      font-size: 11.5px;
-      color: var(--muted);
-    }
-    .proactive-controls label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
-    .proactive-controls input[type="number"] {
-      width: 46px;
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 5px;
-      padding: 3px 5px;
-      font-size: 11.5px;
-    }
-    .proactive-actions { display: flex; gap: 6px; width: 100%; margin-top: 2px; }
-    @media (max-width: 900px) {
-      main { grid-template-columns: 1fr; }
-      #xray { border-top: 1px solid var(--border); max-height: 45vh; }
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./stage/cozy-room.css" />
+  <script defer src="./vendor/pixi.min.js"></script>
+  <script defer src="./vendor/live2dcubismcore.min.js"></script>
+  <script defer src="./vendor/cubism4.min.js"></script>
+  <title>Aibo 的家 · newaibo</title>
 </head>
-<body>
-  <header>
-    <div>
-      <span class="title">newaibo · Aibo</span>
-      <span class="subtitle">Glass-Box 透明對話 + X-Ray</span>
-    </div>
-    <div class="toolbar">
-      <button id="btnFlush">整理活筆記本</button>
-      <button id="btnReset">重開對話</button>
-      <button id="btnToggleXray">隱藏 X-Ray</button>
-    </div>
-  </header>
-  <main id="layout">
-    <div id="chat">
-      <div id="messages"><div class="empty">隨便丟一句話聊聊，右邊可以即時看見每一輪完整輸入與活筆記本變化。</div></div>
-      <form id="composer">
-        <input id="input" type="text" placeholder="跟 Aibo 說點什麼…（Enter 送出）" autocomplete="off" />
-        <button id="btnSend" class="primary" type="submit">送出</button>
-      </form>
-    </div>
-    <aside id="xray">
-      <div class="metrics">
-        <div class="metric"><div class="label">Model</div><div class="val" id="mModel">—</div></div>
-        <div class="metric"><div class="label">Latency</div><div class="val" id="mLatency">—</div></div>
-        <div class="metric"><div class="label">System Prompt</div><div class="val" id="mSysChars">0 / 1200</div></div>
-        <div class="metric"><div class="label">Notebook</div><div class="val" id="mNbChars">0 / 450</div></div>
+<body data-room-atmosphere="day">
+  <div id="layout" class="room-app">
+    <div id="roomBackdropHost"></div>
+
+    <header class="room-topbar">
+      <div class="room-pill">
+        <span id="statusDot" class="dot ready" title="本機連線中"></span>
+        <span class="room-title">Aibo</span>
+        <span id="roomAtmBadge" class="room-atm">午後</span>
+        <span id="modelBadge" class="room-sub">—</span>
       </div>
-      <section class="card">
-        <h3>主動發話與 SSE 狀態</h3>
-        <pre id="xProactive">連線中…</pre>
-        <div class="proactive-controls">
-          <label><input id="cfgProactiveEnabled" type="checkbox" checked />啟用主動</label>
-          <label><input id="cfgQuietEnabled" type="checkbox" checked />免打擾</label>
-          <label><input id="cfgQuietStart" type="number" min="0" max="23" value="23" />–<input id="cfgQuietEnd" type="number" min="0" max="23" value="8" /> 時</label>
-          <div class="proactive-actions">
-            <button id="btnApplyProactive" type="button">套用設定</button>
-            <button id="btnProactiveTick" type="button">手動測試 Tick</button>
-          </div>
-        </div>
-      </section>
-      <section class="card">
-        <h3>目前活筆記本（notebook.md）</h3>
-        <pre id="xNotebook">—</pre>
-      </section>
-      <section class="card">
-        <h3>Notebook Diff（Before → After）</h3>
-        <div class="diff-grid">
-          <div><div class="diff-tag">Before</div><div class="diff-box"><pre id="xDiffBefore">尚無更新</pre></div></div>
-          <div><div class="diff-tag">After</div><div class="diff-box"><pre id="xDiffAfter">尚無更新</pre></div></div>
-        </div>
-      </section>
-      <section class="card">
-        <h3>本輪 System Prompt</h3>
-        <pre id="xSystemPrompt">送出訊息後顯示</pre>
-      </section>
-      <section class="card">
-        <h3>本輪完整 Messages JSON</h3>
-        <pre id="xMessages">[]</pre>
-      </section>
+      <div class="room-toolbar">
+        <button id="btnToggleChat" class="room-btn" type="button">對話紀錄</button>
+        <button id="btnToggleXray" class="room-btn" type="button">X-Ray</button>
+      </div>
+    </header>
+
+    <div class="room-live2d-zone">
+      <div id="stageHost" aria-label="Aibo Live2D 舞台"></div>
+    </div>
+
+    <section id="roomLatestOverlay" class="room-latest-card" aria-live="polite">
+      <div class="room-latest-meta">
+        <span id="roomLatestSpeaker" class="room-latest-speaker">Aibo</span>
+        <button id="btnExpandLatest" class="room-latest-expand" type="button">展開紀錄 ↗</button>
+      </div>
+      <div id="roomLatestText" class="room-latest-text">我在窗邊等你，隨便跟我說點什麼吧。</div>
+    </section>
+
+    <form id="composer" class="room-composer">
+      <input id="input" type="text" placeholder="跟 Aibo 說點什麼…（Enter 送出）" autocomplete="off" />
+      <button id="btnSend" class="primary" type="submit">送出</button>
+    </form>
+
+    <aside id="chatDrawer" class="room-drawer" aria-label="完整對話紀錄">
+      <div class="drawer-header">
+        <h2>對話紀錄</h2>
+        <button id="btnCloseChat" class="room-btn" type="button">關閉</button>
+      </div>
+      <div id="messages"><div class="empty">隨便丟一句話聊聊，右邊 X-Ray 可以即時看見每一輪完整輸入與活筆記本變化。</div></div>
     </aside>
-  </main>
+
+    <aside id="xray" class="room-drawer" aria-label="Glass-Box X-Ray 透視面板">
+      <div class="drawer-header">
+        <h2>Glass-Box X-Ray 透視</h2>
+        <button id="btnCloseXray" class="room-btn" type="button">關閉</button>
+      </div>
+      <div class="xray-actions">
+        <button id="btnFlush" type="button">整理活筆記本</button>
+        <button id="btnReset" type="button">重開對話</button>
+      </div>
+      <div class="drawer-scroll">
+        <div class="metrics">
+          <div class="metric"><div class="label">Model</div><div class="val" id="mModel">—</div></div>
+          <div class="metric"><div class="label">Latency</div><div class="val" id="mLatency">—</div></div>
+          <div class="metric"><div class="label">System Prompt</div><div class="val ok" id="mSysChars">0 / 1200</div></div>
+          <div class="metric"><div class="label">Notebook</div><div class="val ok" id="mNbChars">0 / 450</div></div>
+        </div>
+        <section class="card">
+          <h3>主動發話與 SSE 狀態</h3>
+          <pre id="xProactive">連線中…</pre>
+          <div class="proactive-controls">
+            <label><input id="cfgProactiveEnabled" type="checkbox" checked />啟用主動</label>
+            <label><input id="cfgQuietEnabled" type="checkbox" checked />免打擾</label>
+            <label><input id="cfgQuietStart" type="number" min="0" max="23" value="23" />–<input id="cfgQuietEnd" type="number" min="0" max="23" value="8" /> 時</label>
+            <div class="proactive-actions">
+              <button id="btnApplyProactive" type="button">套用設定</button>
+              <button id="btnProactiveTick" type="button">手動測試 Tick</button>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <h3>目前活筆記本（notebook.md）</h3>
+          <pre id="xNotebook">—</pre>
+        </section>
+        <section class="card">
+          <h3>Notebook Diff（Before → After）</h3>
+          <div class="diff-grid">
+            <div><div class="diff-tag">Before</div><div class="diff-box"><pre id="xDiffBefore">尚無更新</pre></div></div>
+            <div><div class="diff-tag">After</div><div class="diff-box"><pre id="xDiffAfter">尚無更新</pre></div></div>
+          </div>
+        </section>
+        <section class="card">
+          <h3>本輪 System Prompt</h3>
+          <pre id="xSystemPrompt">送出訊息後顯示</pre>
+        </section>
+        <section class="card">
+          <h3>本輪完整 Messages JSON</h3>
+          <pre id="xMessages">[]</pre>
+        </section>
+      </div>
+    </aside>
+  </div>
+
   <script>
     const $ = (id) => document.getElementById(id);
     const messagesEl = $('messages');
     const inputEl = $('input');
     const layoutEl = $('layout');
+    const latestOverlayEl = $('roomLatestOverlay');
+    const latestSpeakerEl = $('roomLatestSpeaker');
+    const latestTextEl = $('roomLatestText');
     const seenEventIds = new Set();
     let sseState = '連線中';
     let lastLoadedState = null;
+    let glowTimer = null;
 
     const SOURCE_LABELS = {
       idle: 'Idle Gap（動態靜默間隔）',
       curiosity: 'Fresh Curiosity Thought（新鮮念頭）',
       unfinished: 'Unfinished Thread（未完話題）',
     };
+
+    function setActiveDrawer(mode) {
+      layoutEl.classList.toggle('chat-open', mode === 'chat');
+      layoutEl.classList.toggle('xray-open', mode === 'xray');
+      $('btnToggleChat').textContent = mode === 'chat' ? '回房間' : '對話紀錄';
+      $('btnToggleXray').textContent = mode === 'xray' ? '關閉 X-Ray' : 'X-Ray';
+    }
+
+    function updateLatestOverlay(history, overrideText = null, isProactive = false, sourceLabel = '') {
+      if (overrideText !== null) {
+        latestSpeakerEl.textContent = isProactive ? `Aibo · 主動${sourceLabel ? ' · ' + sourceLabel : ''}` : 'Aibo';
+        latestTextEl.textContent = overrideText;
+      } else {
+        const lastAssistant = [...(history || [])].reverse().find((t) => t.role === 'assistant');
+        if (lastAssistant) {
+          const p = lastAssistant.proactive;
+          latestSpeakerEl.textContent = p ? `Aibo · 主動（${SOURCE_LABELS[p.source] || p.source}）` : 'Aibo';
+          latestTextEl.textContent = lastAssistant.content;
+        } else {
+          latestSpeakerEl.textContent = 'Aibo';
+          latestTextEl.textContent = '我在窗邊等你，隨便跟我說點什麼吧。';
+        }
+      }
+      if (isProactive) {
+        latestOverlayEl.classList.add('is-proactive-glow');
+        if (glowTimer) clearTimeout(glowTimer);
+        glowTimer = setTimeout(() => latestOverlayEl.classList.remove('is-proactive-glow'), 8000);
+      } else if (overrideText === null && !(history || []).length) {
+        latestOverlayEl.classList.remove('is-proactive-glow');
+      }
+    }
 
     function createBubble(turn) {
       const div = document.createElement('div');
@@ -303,8 +181,9 @@
       if (!history || history.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'empty';
-        empty.textContent = '隨便丟一句話聊聊，右邊可以即時看見每一輪完整輸入與活筆記本變化。';
+        empty.textContent = '隨便丟一句話聊聊，X-Ray 可以即時看見每一輪完整輸入與活筆記本變化。';
         messagesEl.appendChild(empty);
+        updateLatestOverlay([]);
         return;
       }
       for (const turn of history) {
@@ -312,6 +191,7 @@
         messagesEl.appendChild(createBubble(turn));
       }
       messagesEl.scrollTop = messagesEl.scrollHeight;
+      updateLatestOverlay(history);
     }
 
     function fmtTime(ts) {
@@ -350,11 +230,7 @@
         lines.push(`排程狀態：${status.enabled ? (status.running ? '執行中' : '已啟用待啟動') : '已停用'}（allowSilence=${status.allowSilence}）`);
         lines.push(`免打擾：${qLabel}`);
         lines.push(`最後 Tick：${fmtTime(status.lastTickAt)}`);
-        if (status.lastSkipReason) {
-          lines.push(`攔截 Gate：${status.lastSkipReason}${status.lastSkipDetail ? ' — ' + status.lastSkipDetail : ''}`);
-        } else {
-          lines.push('攔截 Gate：無');
-        }
+        lines.push(status.lastSkipReason ? `攔截 Gate：${status.lastSkipReason}${status.lastSkipDetail ? ' — ' + status.lastSkipDetail : ''}` : '攔截 Gate：無');
         lines.push(`連續未讀：${status.unansweredStreak} / ${status.maxUnansweredStreak}`);
         lines.push(`上次 [[SILENT]]：${status.lastTrigger?.silent ? '是' : '否'}${status.lastSilentAt ? '（' + fmtTime(status.lastSilentAt) + '）' : ''}`);
         lines.push(`預計下次觸發：${fmtCountdown(status.nextTriggerEstimateAt)}`);
@@ -377,13 +253,15 @@
     }
 
     function renderXray({ model, notebook, trace, diff, lastProactive, proactiveStatus }) {
-      if (model) $('mModel').textContent = model;
+      if (model) {
+        $('mModel').textContent = model;
+        $('modelBadge').textContent = model;
+      }
       const nb = notebook || '';
       $('xNotebook').textContent = nb || '（空）';
       const nbEl = $('mNbChars');
       nbEl.textContent = `${nb.length} / 450`;
       nbEl.className = 'val ' + (nb.length <= 450 ? 'ok' : 'warn');
-
       if (trace) {
         $('mLatency').textContent = `${trace.latencyMs} ms`;
         const sysEl = $('mSysChars');
@@ -392,7 +270,6 @@
         $('xSystemPrompt').textContent = trace.systemPrompt;
         $('xMessages').textContent = JSON.stringify(trace.messages, null, 2);
       }
-
       const activeDiff = diff || (trace && trace.notebookDiff && trace.notebookDiff.updated ? trace.notebookDiff : null);
       if (activeDiff) {
         $('xDiffBefore').textContent = activeDiff.before || '（空）';
@@ -436,10 +313,12 @@
       const es = new EventSource('/api/events');
       es.onopen = () => {
         sseState = '已連線（即時接收主動發話）';
+        $('statusDot').className = 'dot ready';
         void refreshProactiveStatus();
       };
       es.onerror = () => {
         sseState = '重連中…';
+        $('statusDot').className = 'dot missing';
         renderProactivePanel(lastLoadedState?.lastProactive, lastLoadedState?.proactiveStatus);
       };
       es.addEventListener('status', (evt) => {
@@ -458,6 +337,7 @@
         if (emptyEl) emptyEl.remove();
         messagesEl.appendChild(createBubble(payload.turn));
         messagesEl.scrollTop = messagesEl.scrollHeight;
+        updateLatestOverlay(null, payload.turn.content, true, SOURCE_LABELS[payload.turn.proactive?.source] || '');
         lastLoadedState = {
           ...(lastLoadedState || {}),
           notebook: payload.notebook,
@@ -532,6 +412,8 @@
       if (!text) return;
       inputEl.value = '';
       $('btnSend').disabled = true;
+      latestOverlayEl.classList.remove('is-proactive-glow');
+      updateLatestOverlay(null, '…', false);
       try {
         const res = await fetch('/api/chat', {
           method: 'POST',
@@ -542,7 +424,7 @@
         if (!res.ok) throw new Error(data.error || 'Request failed');
         await loadState();
       } catch (err) {
-        alert('錯誤：' + err.message);
+        updateLatestOverlay(lastLoadedState?.history || [], '剛才沒傳成功：' + err.message, false);
       } finally {
         $('btnSend').disabled = false;
         inputEl.focus();
@@ -579,12 +461,39 @@
       await loadState();
     });
 
-    $('btnToggleXray').addEventListener('click', () => {
-      const hidden = layoutEl.classList.toggle('xray-hidden');
-      $('btnToggleXray').textContent = hidden ? '顯示 X-Ray' : '隱藏 X-Ray';
+    $('btnToggleChat').addEventListener('click', () => {
+      setActiveDrawer(layoutEl.classList.contains('chat-open') ? null : 'chat');
     });
+    $('btnExpandLatest').addEventListener('click', () => setActiveDrawer('chat'));
+    $('btnCloseChat').addEventListener('click', () => setActiveDrawer(null));
+    $('btnToggleXray').addEventListener('click', () => {
+      setActiveDrawer(layoutEl.classList.contains('xray-open') ? null : 'xray');
+    });
+    $('btnCloseXray').addEventListener('click', () => setActiveDrawer(null));
 
+    window.__roomUi = { updateLatestOverlay, setActiveDrawer };
     loadState().then(connectSse);
+  </script>
+
+  <script type="module">
+    import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from './stage/cozy-room.js';
+    import { createLive2DController } from './stage/live2d-controller.js';
+
+    const atmBadge = document.getElementById('roomAtmBadge');
+    const override = parseRoomAtmosphere(new URLSearchParams(window.location.search).get('room'));
+    const room = createCozyRoomController({
+      host: document.getElementById('roomBackdropHost'),
+      initialOverride: override,
+      onAtmosphereChange: (atm) => {
+        if (atmBadge) atmBadge.textContent = ROOM_ATMOSPHERE_LABELS[atm] || atm;
+      },
+    });
+    room.mount();
+
+    const live2d = createLive2DController({ host: document.getElementById('stageHost') });
+    void live2d.mount();
+
+    window.__stageDebug = { room, live2d };
   </script>
 </body>
 </html>

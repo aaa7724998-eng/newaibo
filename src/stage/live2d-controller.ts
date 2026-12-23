@@ -89,9 +89,9 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
     pixiApp.renderer.resize(rect.width, rect.height);
     const baseW = model.internalModel?.originalWidth || model.width || 2048;
     const baseH = model.internalModel?.originalHeight || model.height || 2048;
-    model.scale.set(Math.min(rect.width / baseW, rect.height / baseH) * 1.12);
+    model.scale.set(Math.min(rect.width / baseW, rect.height / baseH) * 0.98);
     model.x = rect.width / 2;
-    model.y = rect.height * 0.57;
+    model.y = rect.height * 0.5;
   };
 
   const pause = () => { paused = true; pixiApp?.stop?.(); pixiApp?.ticker?.stop?.(); };

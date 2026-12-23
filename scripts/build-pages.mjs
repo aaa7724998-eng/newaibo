@@ -95,6 +95,12 @@ export async function buildPages(outDir = DEFAULT_OUT_DIR) {
       assetFiles,
     );
   }
+  const roomCssSrc = path.join(REPO_ROOT, 'src', 'stage', 'cozy-room.css');
+  if (fs.existsSync(roomCssSrc)) {
+    fs.mkdirSync(path.join(outDir, 'stage'), { recursive: true });
+    fs.copyFileSync(roomCssSrc, path.join(outDir, 'stage', 'cozy-room.css'));
+    assetFiles.push('stage/cozy-room.css');
+  }
   assetFiles.sort();
 
   const hash = crypto.createHash('sha256');

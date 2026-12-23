@@ -287,6 +287,30 @@ export function createWebServer(opts: WebServerOptions = {}) {
         return;
       }
 
+      if (method === 'GET' && urlPath === '/icon.svg') {
+        const iconPath = path.join(REPO_ROOT, 'src', 'pwa', 'icon.svg');
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-cache' });
+        res.end(fs.readFileSync(iconPath));
+        return;
+      }
+
+      if (method === 'GET' && urlPath === '/stage/cozy-room.css') {
+        const cssPath = path.join(STAGE_DIR, 'cozy-room.css');
+        res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' });
+        res.end(fs.readFileSync(cssPath, 'utf8'));
+        return;
+      }
+
+      if (method === 'GET' && urlPath === '/stage/cozy-room.js') {
+        const code = await bundleStageModule('cozy-room.ts');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(code);
+        return;
+      }
+
       if (method === 'GET' && urlPath === '/stage/live2d-controller.js') {
         const code = await bundleStageModule('live2d-controller.ts');
         res.writeHead(200, {

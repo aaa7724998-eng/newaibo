@@ -2,6 +2,8 @@ import { createCompanionEngine } from '../core/chat.js';
 import { callChatCompletion, DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
 import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
+import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
+import { createLive2DController } from '../stage/live2d-controller.js';
 import { createPwaProactiveController } from './proactive.js';
 import {
   exportBackupJson,
@@ -25,6 +27,10 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const layoutEl = $('layout');
 const messagesEl = $('messages');
+const latestOverlayEl = $('roomLatestOverlay');
+const latestSpeakerEl = $('roomLatestSpeaker');
+const latestTextEl = $('roomLatestText');
+const roomAtmBadge = $('roomAtmBadge');
 const composerEl = $<HTMLFormElement>('composer');
 const inputEl = $<HTMLTextAreaElement>('input');
 const sendBtn = $<HTMLButtonElement>('btnSend');
@@ -63,6 +69,42 @@ const SOURCE_LABELS: Record<string, string> = {
   unfinished: 'Unfinished Thread（未完話題）',
 };
 
+let glowTimer: number | null = null;
+
+function updateLatestOverlay(
+  overrideText: string | null = null,
+  isProactive = false,
+  sourceLabel = '',
+): void {
+  if (overrideText !== null) {
+    latestSpeakerEl.textContent = isProactive
+      ? `Aibo · 主動${sourceLabel ? ` · ${sourceLabel}` : ''}`
+      : 'Aibo';
+    latestTextEl.textContent = overrideText;
+  } else {
+    const lastAssistant = [...history].reverse().find((t) => t.role === 'assistant');
+    if (lastAssistant) {
+      const p = lastAssistant.proactive;
+      latestSpeakerEl.textContent = p
+        ? `Aibo · 主動（${SOURCE_LABELS[p.source] || p.source}）`
+        : 'Aibo';
+      latestTextEl.textContent = lastAssistant.content;
+    } else {
+      latestSpeakerEl.textContent = 'Aibo';
+      latestTextEl.textContent = settings.apiKey.trim()
+        ? '我在窗邊等你，隨便跟我說點什麼吧。'
+        : '我在窗邊等你，點右上角「設定」填入 API Key 就能開始聊天。';
+    }
+  }
+  if (isProactive) {
+    latestOverlayEl.classList.add('is-proactive-glow');
+    if (glowTimer !== null) window.clearTimeout(glowTimer);
+    glowTimer = window.setTimeout(() => latestOverlayEl.classList.remove('is-proactive-glow'), 8000);
+  } else if (overrideText === null && history.length === 0) {
+    latestOverlayEl.classList.remove('is-proactive-glow');
+  }
+}
+
 const proactive = createPwaProactiveController({
   storage,
   getSession: () => session,
@@ -81,6 +123,11 @@ const proactive = createPwaProactiveController({
     saveNotebook(storage, event.notebook);
     saveLastTrace(storage, lastTrace);
     renderHistory(false, false);
+    updateLatestOverlay(
+      event.turn.content,
+      true,
+      SOURCE_LABELS[event.turn.proactive?.source || ''] || '',
+    );
     renderXray();
     showToast('Aibo 主動傳了一則訊息');
   },
@@ -124,6 +171,7 @@ function renderHistory(showResumeDivider: boolean, typing = false): void {
       ? '隨便丟一句話給 Aibo 吧。<br/><span>右上方可開啟 X-Ray 即時透視 Prompt 與活筆記本變化。</span>'
       : '先點右上角「設定」填入你的 Gemini API Key，<br/><span>金鑰只會保存在這支手機的瀏覽器裡。</span>';
     messagesEl.appendChild(empty);
+    updateLatestOverlay(null, false);
     return;
   }
 
@@ -162,6 +210,9 @@ function renderHistory(showResumeDivider: boolean, typing = false): void {
     dotWrap.setAttribute('aria-label', 'Aibo 正在輸入');
     dotWrap.innerHTML = '<span></span><span></span><span></span>';
     messagesEl.appendChild(dotWrap);
+    updateLatestOverlay('…', false);
+  } else {
+    updateLatestOverlay(null, false);
   }
 
   messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -263,9 +314,11 @@ function closeSettings(): void {
   settingsModal.classList.remove('open');
 }
 
-function setXrayOpen(open: boolean): void {
-  layoutEl.classList.toggle('xray-open', open);
-  $('btnToggleXray').textContent = open ? '關閉 X-Ray' : 'X-Ray';
+function setActiveDrawer(mode: 'chat' | 'xray' | null): void {
+  layoutEl.classList.toggle('chat-open', mode === 'chat');
+  layoutEl.classList.toggle('xray-open', mode === 'xray');
+  $('btnToggleChat').textContent = mode === 'chat' ? '回房間' : '紀錄';
+  $('btnToggleXray').textContent = mode === 'xray' ? '關閉 X-Ray' : 'X-Ray';
 }
 
 async function handleSend(): Promise<void> {
@@ -283,6 +336,7 @@ async function handleSend(): Promise<void> {
   activityEpoch += 1;
   proactive.notifyUserActivity();
   sendBtn.disabled = true;
+  latestOverlayEl.classList.remove('is-proactive-glow');
   inputEl.value = '';
   autoResizeInput();
 
@@ -401,10 +455,15 @@ inputEl.addEventListener('keydown', (e) => {
   }
 });
 
-$('btnToggleXray').addEventListener('click', () => {
-  setXrayOpen(!layoutEl.classList.contains('xray-open'));
+$('btnToggleChat').addEventListener('click', () => {
+  setActiveDrawer(layoutEl.classList.contains('chat-open') ? null : 'chat');
 });
-$('btnCloseXray').addEventListener('click', () => setXrayOpen(false));
+$('btnExpandLatest').addEventListener('click', () => setActiveDrawer('chat'));
+$('btnCloseChat').addEventListener('click', () => setActiveDrawer(null));
+$('btnToggleXray').addEventListener('click', () => {
+  setActiveDrawer(layoutEl.classList.contains('xray-open') ? null : 'xray');
+});
+$('btnCloseXray').addEventListener('click', () => setActiveDrawer(null));
 $('btnOpenSettings').addEventListener('click', openSettings);
 $('btnCloseSettings').addEventListener('click', closeSettings);
 settingsModal.addEventListener('click', (e) => {
@@ -542,15 +601,25 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-// Initial render
+// Mount Cozy Room backdrop & Live2D Aibo stage
+const roomOverride = parseRoomAtmosphere(new URLSearchParams(window.location.search).get('room'));
+const room = createCozyRoomController({
+  host: $('roomBackdropHost'),
+  initialOverride: roomOverride,
+  onAtmosphereChange: (atm) => {
+    roomAtmBadge.textContent = ROOM_ATMOSPHERE_LABELS[atm] || atm;
+  },
+});
+room.mount();
+
+const live2d = createLive2DController({ host: $('stageHost') });
+void live2d.mount();
+
+(window as unknown as { __stageDebug?: unknown }).__stageDebug = { room, live2d };
+
+// Initial render (default: Room Companion Mode, drawers closed)
 updateHeaderStatus();
 renderHistory(initialHasHistory, false);
 renderXray();
 proactive.start();
 window.setInterval(renderProactivePanel, 1000);
-if (window.innerWidth >= 960) {
-  setXrayOpen(true);
-}
-if (!settings.apiKey) {
-  openSettings();
-}
