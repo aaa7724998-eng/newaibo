@@ -99,6 +99,12 @@
           </div>
         </section>
         <section class="card">
+          <h3>Affect &amp; Expression 情緒透視</h3>
+          <pre id="xAffect">目前情緒：neutral（0.00）
+狀態：idle（待機呼吸與眨眼）</pre>
+          <div id="affectPreviewBtns" class="affect-preview-grid" aria-label="手動預覽情緒"></div>
+        </section>
+        <section class="card">
           <h3>目前活筆記本（notebook.md）</h3>
           <pre id="xNotebook">—</pre>
         </section>
@@ -355,6 +361,7 @@
         messagesEl.appendChild(createBubble(payload.turn));
         messagesEl.scrollTop = messagesEl.scrollHeight;
         updateLatestOverlay(null, payload.turn.content, true, SOURCE_LABELS[payload.turn.proactive?.source] || '');
+        window.__onAiboSpeech?.({ text: payload.turn.content, isProactive: true, proactiveSource: payload.turn.proactive?.source });
         lastLoadedState = {
           ...(lastLoadedState || {}),
           notebook: payload.notebook,
@@ -439,6 +446,7 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Request failed');
+        window.__onAiboSpeech?.({ text: data.reply, isProactive: false });
         await loadState();
       } catch (err) {
         updateLatestOverlay(lastLoadedState?.history || [], '剛才沒傳成功：' + err.message, false);
@@ -497,12 +505,17 @@
     import { createLive2DController } from './stage/live2d-controller.js';
     import { createParticleLayer } from './stage/particles.js';
     import { createStageInteractions, DAILY_TREATS } from './stage/interactions.js';
+    import { inferAffect, AFFECT_EMOTIONS, AFFECT_LABELS } from './stage/affect.js';
+    import { createExpressionBlender } from './stage/expression-blender.js';
 
     const atmBadge = document.getElementById('roomAtmBadge');
     const stageHost = document.getElementById('stageHost');
     const whisperEl = document.getElementById('roomWhisper');
     const treatPopout = document.getElementById('treatPopout');
     const treatBtn = document.getElementById('btnToggleTreats');
+    const affectEl = document.getElementById('xAffect');
+    const affectPreviewEl = document.getElementById('affectPreviewBtns');
+    const previewBtns = new Map();
     let whisperTimer = null;
 
     const showWhisper = (text) => {
@@ -511,6 +524,22 @@
       whisperEl.classList.add('show');
       if (whisperTimer) clearTimeout(whisperTimer);
       whisperTimer = setTimeout(() => whisperEl.classList.remove('show'), 3200);
+    };
+
+    const renderAffectCard = (snap) => {
+      if (!affectEl) return;
+      const paramStr = Object.entries(snap.targetParams)
+        .map(([k, v]) => `${k.replace(/^Param/, '')}=${v.toFixed(2)}`)
+        .join(', ');
+      const lines = [
+        `目前情緒：${snap.emotion}（${AFFECT_LABELS[snap.emotion] || snap.emotion} · ${snap.intensity.toFixed(2)}）`,
+        `命中依據：${snap.reasons.join('、') || '待機預設'}`,
+        `觸發 .exp3：${snap.activeExp3 || '無（純程序化參數）'}`,
+        `目標參數：${paramStr || '基準待機'}`,
+        `狀態：${snap.phase}${snap.remainingMs > 0 ? `（回落倒數 ${(snap.remainingMs / 1000).toFixed(1)}s）` : '（待機呼吸與眨眼）'}`,
+      ];
+      affectEl.textContent = lines.join('\n');
+      for (const [emo, btn] of previewBtns) btn.classList.toggle('active', emo === snap.emotion && snap.phase !== 'idle');
     };
 
     const override = parseRoomAtmosphere(new URLSearchParams(window.location.search).get('room'));
@@ -527,11 +556,20 @@
     void live2d.mount();
 
     const particles = createParticleLayer({ host: document.getElementById('particleLayer') });
+    const blender = createExpressionBlender({ live2d, onChange: renderAffectCard });
     const interactions = createStageInteractions({
       host: stageHost,
       live2d,
       particles,
-      onInteraction: (ev) => showWhisper(ev.whisper),
+      attachTicker: false,
+      onInteraction: (ev) => {
+        showWhisper(ev.whisper);
+        blender.applyAffect(inferAffect({
+          interactionKind: ev.kind,
+          interactionStreak: ev.streak,
+          atmosphere: room.getAtmosphere(),
+        }));
+      },
       onSensoryThought: (thought) => {
         void fetch('/api/curiosity/sensory', {
           method: 'POST',
@@ -540,6 +578,36 @@
         }).catch(() => {});
       },
     });
+
+    live2d.setTickerHook((dt) => {
+      interactions.tick(dt);
+      blender.tick(dt, { deferWrite: Boolean(interactions.getState().activeMotion) });
+    });
+
+    window.__onAiboSpeech = ({ text, isProactive, proactiveSource }) => {
+      blender.applyAffect(inferAffect({
+        replyText: text,
+        isProactive,
+        proactiveSource,
+        atmosphere: room.getAtmosphere(),
+      }));
+    };
+
+    for (const emo of AFFECT_EMOTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'affect-preview-btn';
+      btn.dataset.emotion = emo;
+      btn.textContent = `${AFFECT_LABELS[emo]} ${emo}`;
+      btn.addEventListener('click', () => blender.previewEmotion(emo, emo === 'neutral' ? 0 : 0.88));
+      affectPreviewEl?.appendChild(btn);
+      previewBtns.set(emo, btn);
+    }
+    renderAffectCard(blender.getSnapshot());
+    setInterval(() => {
+      const snap = blender.getSnapshot();
+      if (snap.phase !== 'idle') renderAffectCard(snap);
+    }, 300);
 
     const closeTreatTray = () => {
       treatPopout?.classList.remove('open');
@@ -570,7 +638,7 @@
     });
     document.addEventListener('click', closeTreatTray);
 
-    window.__stageDebug = { room, live2d, particles, interactions };
+    window.__stageDebug = { room, live2d, particles, interactions, blender, inferAffect };
   </script>
 </body>
 </html>

@@ -2,7 +2,9 @@ import { createCompanionEngine } from '../core/chat.js';
 import { callChatCompletion, DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
 import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
+import { AFFECT_EMOTIONS, AFFECT_LABELS, inferAffect } from '../stage/affect.js';
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
+import { createExpressionBlender, type ExpressionBlenderSnapshot } from '../stage/expression-blender.js';
 import { createStageInteractions, DAILY_TREATS } from '../stage/interactions.js';
 import { createLive2DController } from '../stage/live2d-controller.js';
 import { createParticleLayer } from '../stage/particles.js';
@@ -130,6 +132,7 @@ const proactive = createPwaProactiveController({
       true,
       SOURCE_LABELS[event.turn.proactive?.source || ''] || '',
     );
+    triggerSpeechAffect(event.turn.content, true, event.turn.proactive?.source);
     renderXray();
     showToast('Aibo 主動傳了一則訊息');
   },
@@ -363,6 +366,7 @@ async function handleSend(): Promise<void> {
     saveNotebook(storage, session.getNotebook());
     saveLastTrace(storage, lastTrace);
     renderHistory(false, false);
+    triggerSpeechAffect(result.reply, false);
     renderXray();
   } catch (err) {
     history.pop();
@@ -630,17 +634,78 @@ function showWhisper(text: string): void {
 const live2d = createLive2DController({ host: stageHost });
 void live2d.mount();
 
+const affectEl = $('xAffect');
+const affectPreviewEl = $('affectPreviewBtns');
+const previewBtns = new Map<string, HTMLButtonElement>();
+
+function renderAffectCard(snap: ExpressionBlenderSnapshot): void {
+  const paramStr = Object.entries(snap.targetParams)
+    .map(([k, v]) => `${k.replace(/^Param/, '')}=${v.toFixed(2)}`)
+    .join(', ');
+  const lines = [
+    `目前情緒：${snap.emotion}（${AFFECT_LABELS[snap.emotion] || snap.emotion} · ${snap.intensity.toFixed(2)}）`,
+    `命中依據：${snap.reasons.join('、') || '待機預設'}`,
+    `觸發 .exp3：${snap.activeExp3 || '無（純程序化參數）'}`,
+    `目標參數：${paramStr || '基準待機'}`,
+    `狀態：${snap.phase}${snap.remainingMs > 0 ? `（回落倒數 ${(snap.remainingMs / 1000).toFixed(1)}s）` : '（待機呼吸與眨眼）'}`,
+  ];
+  affectEl.textContent = lines.join('\n');
+  for (const [emo, btn] of previewBtns) {
+    btn.classList.toggle('active', emo === snap.emotion && snap.phase !== 'idle');
+  }
+}
+
 const particles = createParticleLayer({ host: $('particleLayer') });
+const blender = createExpressionBlender({ live2d, onChange: renderAffectCard });
+
+function triggerSpeechAffect(text: string, isProactive: boolean, proactiveSource?: string): void {
+  blender.applyAffect(inferAffect({
+    replyText: text,
+    isProactive,
+    proactiveSource,
+    atmosphere: room.getAtmosphere(),
+  }));
+}
+
 const interactions = createStageInteractions({
   host: stageHost,
   live2d,
   particles,
-  onInteraction: (ev) => showWhisper(ev.whisper),
+  attachTicker: false,
+  onInteraction: (ev) => {
+    showWhisper(ev.whisper);
+    blender.applyAffect(inferAffect({
+      interactionKind: ev.kind,
+      interactionStreak: ev.streak,
+      atmosphere: room.getAtmosphere(),
+    }));
+  },
   onSensoryThought: (thought) => {
     const accepted = proactive.pushSensoryThought(thought.text, thought.topicTag, thought.ttlMs);
     if (accepted) renderProactivePanel();
   },
 });
+
+live2d.setTickerHook((dt) => {
+  interactions.tick(dt);
+  blender.tick(dt, { deferWrite: Boolean(interactions.getState().activeMotion) });
+});
+
+for (const emo of AFFECT_EMOTIONS) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'affect-preview-btn';
+  btn.dataset.emotion = emo;
+  btn.textContent = `${AFFECT_LABELS[emo]} ${emo}`;
+  btn.addEventListener('click', () => blender.previewEmotion(emo, emo === 'neutral' ? 0 : 0.88));
+  affectPreviewEl.appendChild(btn);
+  previewBtns.set(emo, btn);
+}
+renderAffectCard(blender.getSnapshot());
+window.setInterval(() => {
+  const snap = blender.getSnapshot();
+  if (snap.phase !== 'idle') renderAffectCard(snap);
+}, 300);
 
 const closeTreatTray = () => {
   treatPopout.classList.remove('open');
@@ -671,7 +736,9 @@ treatBtn.addEventListener('click', (e) => {
 });
 document.addEventListener('click', closeTreatTray);
 
-(window as unknown as { __stageDebug?: unknown }).__stageDebug = { room, live2d, particles, interactions };
+(window as unknown as { __stageDebug?: unknown }).__stageDebug = {
+  room, live2d, particles, interactions, blender, inferAffect,
+};
 
 // Initial render (default: Room Companion Mode, drawers closed)
 updateHeaderStatus();

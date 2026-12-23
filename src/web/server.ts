@@ -341,6 +341,26 @@ export function createWebServer(opts: WebServerOptions = {}) {
         return;
       }
 
+      if (method === 'GET' && urlPath === '/stage/affect.js') {
+        const code = await bundleStageModule('affect.ts');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(code);
+        return;
+      }
+
+      if (method === 'GET' && urlPath === '/stage/expression-blender.js') {
+        const code = await bundleStageModule('expression-blender.ts');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(code);
+        return;
+      }
+
       if ((method === 'GET' || method === 'HEAD') && servePublicAsset(urlPath, method, res)) {
         return;
       }

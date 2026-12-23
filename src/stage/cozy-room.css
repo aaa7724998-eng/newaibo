@@ -878,3 +878,26 @@ section.card pre {
   .room-action-orb { width: 46px; height: 46px; font-size: 9.5px; }
   .room-treat-popout { right: 54px; min-width: 118px; }
 }
+
+/* Phase 4: X-Ray Affect & Expression Preview Grid */
+.affect-preview-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.affect-preview-btn {
+  padding: 4px 9px;
+  min-height: 26px;
+  font-size: 11px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--room-glass-strong) 78%, transparent);
+  border: 1px solid var(--room-glass-border);
+  color: var(--room-ink);
+}
+.affect-preview-btn.active {
+  border-color: var(--room-accent);
+  background: color-mix(in srgb, var(--room-accent) 18%, transparent);
+  color: var(--room-accent);
+  font-weight: 600;
+}
