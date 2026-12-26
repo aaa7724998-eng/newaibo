@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = process.argv[2] ? path.resolve(process.argv[2]) : path.join(ROOT, 'src/pwa/faces');
+const OUT = path.join(ROOT, 'src/pwa/faces');
 const H = 900;
 const W = H * 1.4; // Same frame as .cast in comic.css, so a still and the live canvas line up.
 
