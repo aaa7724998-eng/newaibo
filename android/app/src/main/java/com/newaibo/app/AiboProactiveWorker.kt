@@ -21,6 +21,7 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 
 class AiboProactiveWorker(
@@ -56,6 +57,14 @@ class AiboProactiveWorker(
             prefs.getBoolean("calendarBusy", false)
         }
 
+        val today = LocalDate.now()
+        val birthdayToday = AiboProactiveRules.isBirthday(
+            prefs.getString("birthday", "") ?: "",
+            today.monthValue,
+            today.dayOfMonth,
+        )
+        val birthdayGreetingDue = birthdayToday && prefs.getInt("birthdayGreetedYear", 0) != today.year
+
         val gate = AiboProactiveRules.evaluateBackgroundGate(
             BgGateInput(
                 enabled = prefs.getBoolean("proactiveEnabled", true),
@@ -74,6 +83,7 @@ class AiboProactiveWorker(
                 slot = slot,
                 isTest = isTest,
                 calendarBusy = calendarBusy,
+                birthdayGreetingDue = birthdayGreetingDue,
             )
         )
 
@@ -109,6 +119,11 @@ class AiboProactiveWorker(
             curiosityHint = curiosityHint,
             hour = hour,
             allowSilence = if (isTest) false else allowSilence,
+            persona = prefs.getString("persona", "") ?: "",
+            lifeContext = prefs.getString("lifeContext", "") ?: "",
+            dateLabel = "${today.monthValue}/${today.dayOfMonth} ",
+            gapMs = nowMs - prefs.getLong("lastActivityAt", nowMs),
+            birthdayToday = birthdayGreetingDue,
         )
 
         val rawReply = callSingleChatCompletion(
@@ -155,11 +170,31 @@ class AiboProactiveWorker(
             .putLong("lastRunAt", nowMs)
             .putString("lastSkipReason", "")
             .putInt("unansweredStreak", if (isTest) prevStreak else prevStreak + 1)
-            .putLong("nextAllowedAt", if (isTest) prefs.getLong("nextAllowedAt", 0L) else nowMs + 30 * 60_000L)
+            .putLong(
+                "nextAllowedAt",
+                if (isTest) {
+                    prefs.getLong("nextAllowedAt", 0L)
+                } else {
+                    nowMs + AiboProactiveRules.cooldownAfterSendMs(prevStreak + 1)
+                },
+            )
+            .apply {
+                if (!isTest) {
+                    putString("curiosityHint", "")
+                    putString("recentTurnsJson", appendRecentTurn(recentTurnsJson, cleaned))
+                    if (birthdayGreetingDue) putInt("birthdayGreetedYear", today.year)
+                }
+            }
             .apply()
 
         postNotification(if (isTest) "Aibo（背景測試）" else "Aibo", cleaned)
         return Result.success()
+    }
+
+    /** Keeps her next background message aware of the one she just sent. */
+    private fun appendRecentTurn(recentTurnsJson: String, content: String): String {
+        val turns = try { JSONArray(recentTurnsJson) } catch (_: Exception) { JSONArray() }
+        return turns.put(JSONObject().put("role", "assistant").put("content", content)).toString()
     }
 
     private fun callSingleChatCompletion(
@@ -189,6 +224,10 @@ class AiboProactiveWorker(
             }
             try {
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+                if (conn.responseCode == 400 && reasoningEffort.isNotBlank()) {
+                    // Some models reject reasoning_effort; ask once more without it.
+                    return callSingleChatCompletion(baseUrl, apiKey, model, "", messages)
+                }
                 if (conn.responseCode !in 200..299) return null
                 val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
                 val json = JSONObject(body)

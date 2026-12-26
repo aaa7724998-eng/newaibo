@@ -44,6 +44,11 @@ export interface BackgroundSyncPayload {
   notebook: string;
   recentTurnsJson: string;
   curiosityHint?: string;
+  /** The same persona used in chat, so the one who writes is the one who talks. */
+  persona?: string;
+  lifeContext?: string;
+  /** M/D, or empty when unknown. */
+  birthday?: string;
   calendarBusy?: boolean;
   calendarEnabled?: boolean;
 }

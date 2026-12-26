@@ -22,6 +22,9 @@ export const NATIVE_MAX_TOTAL_LINES = 650;
 export const AMBIENT_MAX_FILES = 5;
 export const AMBIENT_MAX_LINES_PER_FILE = 250;
 export const AMBIENT_MAX_TOTAL_LINES = 900;
+export const LIFE_MAX_FILES = 4;
+export const LIFE_MAX_LINES_PER_FILE = 250;
+export const LIFE_MAX_TOTAL_LINES = 500;
 export const NOTEBOOK_MAX_CHARS = 450;
 export const SYSTEM_PROMPT_MAX_CHARS = 1200;
 export const REQUIRED_SCENARIO_COUNT = 6;
@@ -190,6 +193,14 @@ export function checkAmbientBudget(ambientDir) {
 }
 
 /**
+ * Checks src/life/ (lasting facts, diary, care) file count and line budgets.
+ * @param {string} lifeDir
+ */
+export function checkLifeBudget(lifeDir) {
+  return checkDirBudget(lifeDir, 'src/life', LIFE_MAX_FILES, LIFE_MAX_LINES_PER_FILE, LIFE_MAX_TOTAL_LINES);
+}
+
+/**
  * Scans prompt/persona source text for banned negative meta-instruction phrases.
  * @param {string} text
  * @param {string} fileLabel
@@ -349,6 +360,8 @@ export function runGuard(repoRoot) {
   errors.push(...native.errors);
   const ambient = checkAmbientBudget(path.join(repoRoot, 'src', 'ambient'));
   errors.push(...ambient.errors);
+  const life = checkLifeBudget(path.join(repoRoot, 'src', 'life'));
+  errors.push(...life.errors);
 
   for (const filename of ['persona.ts', 'prompt.ts']) {
     const target = path.join(repoRoot, 'src', 'core', filename);
@@ -380,7 +393,7 @@ export function runGuard(repoRoot) {
     errors.push(...res.errors);
   }
 
-  return { ok: errors.length === 0, core, proactive, curiosity, stage, native, ambient, scenarios, evalLock, errors };
+  return { ok: errors.length === 0, core, proactive, curiosity, stage, native, ambient, life, scenarios, evalLock, errors };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -396,6 +409,6 @@ if (isMain) {
   }
   const lockStatus = process.env.ALLOW_EVAL_EDIT === '1' ? 'override' : 'locked';
   console.log(
-    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; curiosity: ${result.curiosity.fileCount}/${CURIOSITY_MAX_FILES} files, ${result.curiosity.totalLines}/${CURIOSITY_MAX_TOTAL_LINES} lines; stage: ${result.stage.fileCount}/${STAGE_MAX_FILES} files, ${result.stage.totalLines}/${STAGE_MAX_TOTAL_LINES} lines; native: ${result.native.fileCount}/${NATIVE_MAX_FILES} files, ${result.native.totalLines}/${NATIVE_MAX_TOTAL_LINES} lines; ambient: ${result.ambient.fileCount}/${AMBIENT_MAX_FILES} files, ${result.ambient.totalLines}/${AMBIENT_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; eval-lock: ${lockStatus}; secrets: clean.`,
+    `[guard] PASS — core: ${result.core.fileCount}/${CORE_MAX_FILES} files, ${result.core.totalLines}/${CORE_MAX_TOTAL_LINES} lines; proactive: ${result.proactive.fileCount}/${PROACTIVE_MAX_FILES} files, ${result.proactive.totalLines}/${PROACTIVE_MAX_TOTAL_LINES} lines; curiosity: ${result.curiosity.fileCount}/${CURIOSITY_MAX_FILES} files, ${result.curiosity.totalLines}/${CURIOSITY_MAX_TOTAL_LINES} lines; stage: ${result.stage.fileCount}/${STAGE_MAX_FILES} files, ${result.stage.totalLines}/${STAGE_MAX_TOTAL_LINES} lines; native: ${result.native.fileCount}/${NATIVE_MAX_FILES} files, ${result.native.totalLines}/${NATIVE_MAX_TOTAL_LINES} lines; ambient: ${result.ambient.fileCount}/${AMBIENT_MAX_FILES} files, ${result.ambient.totalLines}/${AMBIENT_MAX_TOTAL_LINES} lines; life: ${result.life.fileCount}/${LIFE_MAX_FILES} files, ${result.life.totalLines}/${LIFE_MAX_TOTAL_LINES} lines; scenarios: ${result.scenarios.count}/${REQUIRED_SCENARIO_COUNT}; eval-lock: ${lockStatus}; secrets: clean.`,
   );
 }

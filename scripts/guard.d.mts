@@ -43,6 +43,7 @@ export function checkCuriosityBudget(curiosityDir: string): CoreBudgetResult;
 export function checkStageBudget(stageDir: string): CoreBudgetResult;
 export function checkNativeBudget(nativeDir: string): CoreBudgetResult;
 export function checkAmbientBudget(ambientDir: string): CoreBudgetResult;
+export function checkLifeBudget(lifeDir: string): CoreBudgetResult;
 export function checkNegativePromptRules(text: string, fileLabel?: string): GuardCheckResult;
 export function checkSecretsInText(text: string, fileLabel?: string): GuardCheckResult;
 export function checkScenarios(scenariosDir: string): ScenarioCheckResult;
@@ -58,6 +59,7 @@ export function runGuard(repoRoot: string): {
   stage: CoreBudgetResult;
   native: CoreBudgetResult;
   ambient: CoreBudgetResult;
+  life: CoreBudgetResult;
   scenarios: ScenarioCheckResult;
   evalLock: GuardCheckResult;
   errors: string[];

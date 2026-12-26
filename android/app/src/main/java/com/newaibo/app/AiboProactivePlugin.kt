@@ -41,6 +41,9 @@ class AiboProactivePlugin : Plugin() {
         val notebook = call.getString("notebook", "") ?: ""
         val recentTurnsJson = call.getString("recentTurnsJson", "[]") ?: "[]"
         val curiosityHint = call.getString("curiosityHint", "") ?: ""
+        val persona = call.getString("persona", "") ?: ""
+        val lifeContext = call.getString("lifeContext", "") ?: ""
+        val birthday = call.getString("birthday", "") ?: ""
         val calendarBusy = call.getBoolean("calendarBusy", false) ?: false
         val calendarEnabled = call.getBoolean("calendarEnabled", false) ?: false
 
@@ -61,6 +64,9 @@ class AiboProactivePlugin : Plugin() {
             .putString("notebook", notebook.take(450))
             .putString("recentTurnsJson", recentTurnsJson)
             .putString("curiosityHint", curiosityHint.take(120))
+            .putString("persona", persona.take(900))
+            .putString("lifeContext", lifeContext.take(150))
+            .putString("birthday", birthday.take(5))
             .putBoolean("calendarBusy", calendarBusy)
             .putBoolean("calendarEnabled", calendarEnabled)
             .apply()

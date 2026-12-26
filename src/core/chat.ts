@@ -1,5 +1,5 @@
 import { callChatCompletion, resolveChatConfig, type LlmCaller } from './llm.js';
-import { DEFAULT_NOTEBOOK, refineNotebook, sanitizeNotebook } from './notebook.js';
+import { DEFAULT_NOTEBOOK, refineNotebook, sanitizeNotebook, type LastingFactHooks } from './notebook.js';
 import { DEFAULT_PERSONA } from './persona.js';
 import { buildIdlePrompt, buildPrompt, isSilentReply } from './prompt.js';
 import type {
@@ -27,6 +27,8 @@ export interface EngineOptions {
   clock?: () => number;
   /** Lasting context for this turn (facts, care, diary), kept outside src/core. */
   getContext?: (userMessage: string) => string;
+  /** Lets the background refine report lasting facts, without any extra LLM call. */
+  lasting?: LastingFactHooks;
 }
 
 const RESUME_REFINE_OVERLAP = 4;
@@ -66,7 +68,7 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
     const snapshot = history.slice(sliceStart);
     const coveredCount = history.length;
 
-    const job = refineNotebook(before, snapshot, llmConfig, caller)
+    const job = refineNotebook(before, snapshot, llmConfig, caller, opts.lasting)
       .then((after) => {
         const updated = after !== before;
         notebook = after;

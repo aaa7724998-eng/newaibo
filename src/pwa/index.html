@@ -30,6 +30,7 @@
       </div>
       <div class="room-toolbar">
         <button id="btnToggleChat" class="room-btn" type="button">紀錄</button>
+        <button id="btnOpenLife" class="room-btn" type="button">日記</button>
         <button id="btnToggleXray" class="room-btn" type="button">X-Ray</button>
         <button id="btnOpenSettings" class="room-btn" type="button">設定</button>
       </div>
@@ -228,6 +229,22 @@
         <button class="primary" type="submit">儲存設定</button>
       </div>
     </form>
+  </div>
+
+  <div id="lifeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lifeTitle">
+    <div class="modal">
+      <h2 id="lifeTitle">Aibo 的日記</h2>
+      <div id="diaryList" class="diary-list"></div>
+      <div class="field">
+        <label for="factsInput">她會一直記得的事（一行一件，可以直接改）</label>
+        <textarea id="factsInput" rows="6" placeholder="對方・生日：5/20"></textarea>
+        <span id="factsResult" class="keepalive-sub" role="status"></span>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCloseLife" type="button">關閉</button>
+        <button id="btnSaveFacts" class="primary" type="button">讓她記住</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

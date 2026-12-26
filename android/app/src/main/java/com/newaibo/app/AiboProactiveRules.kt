@@ -20,6 +20,7 @@ data class BgGateInput(
     val slot: String,
     val isTest: Boolean = false,
     val calendarBusy: Boolean = false,
+    val birthdayGreetingDue: Boolean = false,
 )
 
 data class BgGateDecision(
@@ -78,10 +79,10 @@ object AiboProactiveRules {
             if (isWithinQuietHours(input.currentHour, input.quietEnabled, input.quietStartHour, input.quietEndHour)) {
                 return BgGateDecision(false, "quiet-hours")
             }
-            if (input.unansweredStreak >= input.maxUnansweredStreak) {
+            if (!input.birthdayGreetingDue && input.unansweredStreak >= input.maxUnansweredStreak) {
                 return BgGateDecision(false, "unanswered-streak")
             }
-            if (input.nowMs < input.nextAllowedAtMs) {
+            if (!input.birthdayGreetingDue && input.nowMs < input.nextAllowedAtMs) {
                 return BgGateDecision(false, "cooldown")
             }
             val idleMs = (input.nowMs - input.lastActivityAtMs).coerceAtLeast(0L)
@@ -96,6 +97,27 @@ object AiboProactiveRules {
 
         // Test trigger bypasses timing/streak/idle/stale guards while respecting missing API key.
         return if (input.hasApiKey) BgGateDecision(true, null) else BgGateDecision(false, "no-api-key")
+    }
+
+    /** Mirrors DEFAULT_PROACTIVE_CONFIG.unansweredWaitMs in src/proactive/gate.ts. */
+    fun cooldownAfterSendMs(streakAfterSend: Int): Long = when {
+        streakAfterSend <= 1 -> 20 * 3_600_000L
+        else -> 72 * 3_600_000L
+    }
+
+    /** "5/20" matches May 20th; blank or malformed text never matches. */
+    fun isBirthday(birthday: String, month: Int, day: Int): Boolean {
+        val parts = birthday.trim().split("/").mapNotNull { it.toIntOrNull() }
+        return parts.size == 2 && parts[0] == month && parts[1] == day
+    }
+
+    fun describeGap(ms: Long): String {
+        val hours = ms / 3_600_000.0
+        return when {
+            hours < 6 -> ""
+            hours < 24 -> "約 ${Math.round(hours)} 小時"
+            else -> "約 ${Math.round(hours / 24)} 天"
+        }
     }
 
     fun isSilentToken(raw: String): Boolean = raw.trim().contains(SILENT_TOKEN)
@@ -118,6 +140,11 @@ object AiboProactiveRules {
         curiosityHint: String,
         hour: Int,
         allowSilence: Boolean = true,
+        persona: String = "",
+        lifeContext: String = "",
+        dateLabel: String = "",
+        gapMs: Long = 0L,
+        birthdayToday: Boolean = false,
     ): JSONArray {
         val period = when (normalizeHour(hour)) {
             in 5..10 -> "早上"
@@ -135,20 +162,29 @@ object AiboProactiveRules {
             "請自然開個短短的新話題。"
         }
 
-        val systemPrompt = buildString {
-            append("你是 Aibo，住在使用者手機裡的台灣熟人伴侶，講話像平常傳訊息給熟朋友一樣自然隨性、簡短有溫度，有自己的小想法和喜好。")
-            append("現在大約是${period}。")
-            if (cleanNotebook.isNotEmpty()) {
-                append("\n\n關於對方你記得的印象：\n")
-                append(cleanNotebook)
-            }
+        val gap = describeGap(gapMs)
+        val head = buildString {
+            append(persona.trim().ifEmpty {
+                "你是 Aibo，住在使用者手機裡的台灣熟人伴侶，講話像平常傳訊息給熟朋友一樣自然隨性、簡短有溫度，有自己的小想法和喜好。"
+            })
+            append("\n\n## 此刻\n現在大約是${dateLabel}${period}。")
+            if (gap.isNotEmpty()) append("距離上次說話${gap}。")
+            if (birthdayToday) append("今天是對方的生日，你一直放在心上。")
+            if (lifeContext.isNotBlank()) append("\n${lifeContext.trim().take(150)}")
+        }
+        val tail = buildString {
             if (cleanHint.isNotEmpty()) {
                 append("\n\n你心裡剛閃過的小念頭：")
                 append(cleanHint)
             }
             append("\n\n主動傳一則 10 到 32 字的台灣繁體中文口語短訊，直接輸出正文。")
-            append(silenceLine)
-        }.take(MAX_SYSTEM_PROMPT_CHARS)
+            append(if (birthdayToday) "這次由你先開口祝對方生日快樂。" else silenceLine)
+        }
+        // The notebook gives way first, so the instructions above and below always stay whole.
+        val notebookHeader = "\n\n關於對方你記得的印象：\n"
+        val room = MAX_SYSTEM_PROMPT_CHARS - head.length - tail.length - notebookHeader.length
+        val middle = if (cleanNotebook.isNotEmpty() && room > 40) notebookHeader + cleanNotebook.take(room) else ""
+        val systemPrompt = (head + middle + tail).take(MAX_SYSTEM_PROMPT_CHARS)
 
         val messages = JSONArray()
         messages.put(JSONObject().put("role", "system").put("content", systemPrompt))

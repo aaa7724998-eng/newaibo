@@ -1,6 +1,12 @@
 import { createCompanionEngineWithOptions } from '../core/chat.js';
 import { callChatCompletion, DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
+import { DEFAULT_PERSONA } from '../core/persona.js';
+import { buildLifeContext } from '../life/context.js';
+import { addDiaryEntry, freshThought, loadDiary, missingDiaryDates, saveDiary, writeDiaryEntry } from '../life/diary.js';
+import {
+  applyEditedFacts, describeSpecialDays, findBirthday, formatFact, loadFacts, mergeFacts, parseFactLine, saveFacts, selectFacts,
+} from '../life/facts.js';
 import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
 import { AFFECT_EMOTIONS, AFFECT_LABELS, inferAffect } from '../stage/affect.js';
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
@@ -87,6 +93,10 @@ const ambientCollector = createAmbientCollector({ storage, bridge: ambientBridge
 let devicePrefs: PwaDevicePrefs = loadDevicePrefs(storage);
 let settings: PwaSettings = loadSettings(storage);
 let history: PwaChatTurn[] = loadHistory(storage);
+let facts = loadFacts(storage);
+let diary = loadDiary(storage);
+let diaryBusy = false;
+let factsShown = facts;
 let lastTrace: TurnTrace | null = loadLastTrace(storage);
 let lastDiff: NotebookDiff | null = loadLastDiff(storage);
 let session: CompanionSession = createSession(loadNotebook(storage));
@@ -186,6 +196,20 @@ function createSession(initialNotebook: string): CompanionSession {
     initialNotebook,
     initialHistory: history,
     clock: () => Date.now(),
+    getContext: (userText) => buildLifeContext({
+      facts, diary, userText, now: Date.now(),
+      snapshot: ambientCollector.getState().latestSnapshot,
+    }),
+    lasting: {
+      now: () => Date.now(),
+      known: () => facts.map(formatFact).join('\n'),
+      onLines: (lines) => {
+        const learned = lines.flatMap((l) => parseFactLine(l, 'learned', Date.now()) ?? []);
+        facts = mergeFacts(facts, learned);
+        saveFacts(storage, facts);
+        renderLife();
+      },
+    },
     llmConfig: {
       apiKey: settings.apiKey,
       baseUrl: settings.baseUrl,
@@ -429,6 +453,7 @@ async function syncNativeProactive(): Promise<void> {
   const p = proactive.getStatus();
   const recent = history.slice(-6).map((t) => ({ role: t.role, content: t.content }));
   const ambientPatch = ambientProactive.getBackgroundSyncPatch();
+  const birthday = findBirthday(facts);
   await native.syncBackgroundProactive({
     enabled: p.enabled,
     quietEnabled: p.quietHours.enabled,
@@ -445,7 +470,10 @@ async function syncNativeProactive(): Promise<void> {
     reasoningEffort: settings.reasoningEffort,
     notebook: session.getNotebook(),
     recentTurnsJson: JSON.stringify(recent),
-    curiosityHint: ambientPatch.curiosityHint,
+    curiosityHint: ambientPatch.curiosityHint || freshThought(diary, Date.now()),
+    persona: DEFAULT_PERSONA,
+    lifeContext: selectFacts(facts, ''),
+    birthday: birthday ? `${birthday.month}/${birthday.day}` : '',
     calendarBusy: ambientPatch.calendarBusy,
     calendarEnabled: ambientPatch.calendarEnabled,
   });
@@ -626,7 +654,7 @@ async function handleFlush(silent = false): Promise<void> {
 }
 
 function handleExport(): void {
-  const json = exportBackupJson({ notebook: session.getNotebook(), history });
+  const json = exportBackupJson({ notebook: session.getNotebook(), history, facts, diary });
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -643,6 +671,9 @@ async function handleImport(file: File): Promise<void> {
     const raw = await file.text();
     const parsed = parseBackupJson(raw);
     history = parsed.history;
+    if (parsed.facts) saveFacts(storage, (facts = parsed.facts));
+    if (parsed.diary) saveDiary(storage, (diary = parsed.diary));
+    renderLife();
     session = createSession(parsed.notebook);
     lastTrace = null;
     lastDiff = null;
@@ -656,6 +687,82 @@ async function handleImport(file: File): Promise<void> {
   } catch (err) {
     showToast(`匯入失敗：${err instanceof Error ? err.message : String(err)}`, true);
   }
+}
+
+function renderLife(): void {
+  const list = $('diaryList');
+  list.textContent = '';
+  if (diary.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'diary-empty';
+    empty.textContent = '還沒有日記。她會在隔天，寫下前一天的事。';
+    list.appendChild(empty);
+  }
+  for (const entry of [...diary].reverse()) {
+    const item = document.createElement('article');
+    item.className = 'diary-entry';
+    for (const [tag, text] of [['h3', entry.date], ['p', entry.text], ['small', entry.thought && `惦記：${entry.thought}`]]) {
+      if (!text) continue;
+      const el = document.createElement(tag);
+      el.textContent = text;
+      item.appendChild(el);
+    }
+    list.appendChild(item);
+  }
+}
+
+/** Writes the days she has not written yet, then lets the latest thought become a reason to talk. */
+async function catchUpDiary(): Promise<void> {
+  if (diaryBusy || !settings.apiKey.trim()) return;
+  diaryBusy = true;
+  try {
+    for (const date of missingDiaryDates(diary, history, Date.now())) {
+      const entry = await writeDiaryEntry({
+        date, history, entries: diary, notebook: session.getNotebook(), persona: DEFAULT_PERSONA,
+        llmConfig: { ...settings }, caller: callChatCompletion, now: Date.now(),
+      });
+      diary = addDiaryEntry(diary, entry);
+      saveDiary(storage, diary);
+      renderLife();
+    }
+  } catch {
+    // Offline or out of quota: the missing days are tried again next time the app opens.
+  } finally {
+    diaryBusy = false;
+  }
+  offerReasonsToTalk();
+}
+
+function offerReasonsToTalk(): void {
+  const now = Date.now();
+  const day = new Date(now).toDateString();
+  const thought = freshThought(diary, now);
+  if (thought) proactive.pushSensoryThought(thought, `diary-${day}`);
+  const special = describeSpecialDays(facts, now)[0];
+  if (special) proactive.pushSensoryThought(special, `day-${day}`);
+  void syncNativeProactive();
+}
+
+function openLife(): void {
+  factsShown = facts;
+  $<HTMLTextAreaElement>('factsInput').value = facts.map(formatFact).join('\n');
+  $('factsResult').textContent = '';
+  renderLife();
+  $('lifeModal').classList.add('open');
+}
+
+function saveEditedFacts(): void {
+  const result = applyEditedFacts(facts, $<HTMLTextAreaElement>('factsInput').value, Date.now());
+  if (result.rejected.length > 0) {
+    $('factsResult').textContent = `這行看不懂：「${result.rejected[0]}」。請寫成「對方・生日：5/20」。`;
+    return;
+  }
+  // Anything she learned while this panel was open stays.
+  facts = mergeFacts(result.facts, facts.filter((f) => !factsShown.includes(f)));
+  factsShown = facts;
+  saveFacts(storage, facts);
+  offerReasonsToTalk();
+  $('factsResult').textContent = '她記住了。';
 }
 
 function autoResizeInput(): void {
@@ -686,6 +793,9 @@ $('btnToggleXray').addEventListener('click', () => {
   setActiveDrawer(layoutEl.classList.contains('xray-open') ? null : 'xray');
 });
 $('btnCloseXray').addEventListener('click', () => setActiveDrawer(null));
+$('btnOpenLife').addEventListener('click', openLife);
+$('btnSaveFacts').addEventListener('click', saveEditedFacts);
+$('btnCloseLife').addEventListener('click', () => $('lifeModal').classList.remove('open'));
 $('btnOpenSettings').addEventListener('click', openSettings);
 $('btnCloseSettings').addEventListener('click', closeSettings);
 settingsModal.addEventListener('click', (e) => {
@@ -736,6 +846,7 @@ $('settingsForm').addEventListener('submit', async (e) => {
   renderHistory(false, false);
   renderXray();
   closeSettings();
+  void catchUpDiary();
   showToast(native.isNative ? '設定已儲存（金鑰以 Keystore 加密）' : '設定已儲存於此裝置瀏覽器');
 });
 
@@ -1055,7 +1166,7 @@ native.onAppStateChange((isActive) => {
     live2d.resume();
     void drainPendingNativeProactive();
     void ambientProactive.refreshAndEvaluate().then(() => {
-      void syncNativeProactive();
+      void catchUpDiary();
       void proactive.wakeAndCheck();
     });
   }
@@ -1086,6 +1197,7 @@ async function bootstrapNativeState(): Promise<void> {
   await drainPendingNativeProactive();
   await ambientProactive.refreshAndEvaluate();
   await syncNativeProactive();
+  void catchUpDiary();
   await refreshKeepAliveCard();
   await refreshAmbientCard();
 }
@@ -1097,6 +1209,12 @@ renderXray();
 proactive.start();
 void ambientProactive.refreshAndEvaluate();
 void bootstrapNativeState();
+if (!native.isNative) {
+  void catchUpDiary();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void catchUpDiary();
+  });
+}
 window.setInterval(() => {
   renderProactivePanel();
   renderAmbientXrayCard();

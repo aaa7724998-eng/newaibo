@@ -7,6 +7,15 @@ export const NOTEBOOK_MAX_CHARS = 450;
 export const SELF_SECTION_HEADER = '## 我自己的近況與念頭';
 export const OTHER_SECTION_HEADER = '## 關於對方與我們的默契';
 
+export const LASTING_SECTION_HEADER = '## 長久記住';
+
+export interface LastingFactHooks {
+  /** Facts already kept, so the model only reports new or changed ones. */
+  known: () => string;
+  onLines: (lines: string[]) => void;
+  now: () => number;
+}
+
 export const DEFAULT_NOTEBOOK = [
   SELF_SECTION_HEADER,
   '剛來到這個角落，心情輕鬆好奇，還沒聊出什麼特別的念頭。',
@@ -50,6 +59,24 @@ function formatRecentTurns(turns: ChatTurn[]): string {
     .join('\n');
 }
 
+function lastingInstructions(lasting: LastingFactHooks): string[] {
+  const d = new Date(lasting.now());
+  return [
+    `- 筆記本寫完後，若對話裡出現值得長久記住的事，另起一段「${LASTING_SECTION_HEADER}」，每行一件，格式如「- 對方・生日：5/20」；沒有新的就省略這段。`,
+    '- 適合長久記住的：生日與重要日子、重要的人、過敏與忌口、彼此的約定、對方說要記住的事、即將到來的面試或旅行，以及「我」認真表達過的看法與理由（寫成「- 我・對某事的看法：…因為…」）。',
+    `- 開頭用「對方」「我」「我們」分清是誰的事；只記明確說出口的內容；日期一律寫成 月/日，今天是 ${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}。`,
+    `- 已經記住的（只在內容改變時用相同名稱重寫）：\n${lasting.known() || '（還沒有）'}`,
+  ];
+}
+
+export function splitLastingSection(raw: string): { notebook: string; lines: string[] } {
+  const text = raw.replace(/^```.*$/gm, '').trim();
+  const at = text.indexOf(LASTING_SECTION_HEADER);
+  if (at < 0) return { notebook: text, lines: [] };
+  const lines = text.slice(at + LASTING_SECTION_HEADER.length).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return { notebook: text.slice(0, at).trim(), lines };
+}
+
 /**
  * Rewrites the single Markdown living notebook from old impression + recent conversation.
  * Maintains separate Self-Continuity and Selective Other-Modeling sections,
@@ -60,6 +87,7 @@ export async function refineNotebook(
   recentTurns: ChatTurn[],
   llmConfig: LlmRoleConfig,
   caller: LlmCaller = callChatCompletion,
+  lasting?: LastingFactHooks,
 ): Promise<string> {
   if (recentTurns.length === 0) return sanitizeNotebook(oldNotebook);
 
@@ -74,6 +102,7 @@ export async function refineNotebook(
     '- 嚴格區分「我」與「對方」各自做過的事與偏好，避免混寫；若舊筆記是舊三段式格式，將仍有效的事實自然歸入這兩區。',
     '- 對方如果講出新的近況或推翻舊習慣（例如搬家、換工作方式、改喝別的飲料），直接用最新狀態完整覆寫並刪除過時舊描述。',
     '- 總字數控制在 360 字以內，呈現自然連貫短句，不含時間戳或 JSON 格式，只輸出純 Markdown 筆記內容本身。',
+    ...(lasting ? lastingInstructions(lasting) : []),
   ].join('\n');
 
   const user = [
@@ -97,7 +126,10 @@ export async function refineNotebook(
     reasoningEffort: llmConfig.reasoningEffort ?? 'none',
   };
   const raw = await caller(refineConfig, messages);
-  return sanitizeNotebook(raw);
+  if (!lasting) return sanitizeNotebook(raw);
+  const { notebook, lines } = splitLastingSection(raw);
+  if (lines.length > 0) lasting.onLines(lines);
+  return notebook ? sanitizeNotebook(notebook) : sanitizeNotebook(oldNotebook);
 }
 
 export function loadNotebookFile(filePath: string): string {
