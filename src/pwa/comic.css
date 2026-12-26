@@ -1,0 +1,190 @@
+/* Manga chat and gaming room. Loaded after stage/cozy-room.css and overrides its look for the PWA only. */
+body.comic-app[data-room-atmosphere] {
+  --ink: #17151a;
+  --paper: #fff;
+  --page: #fff;
+  --mine: #17151a;
+  --line: #17151a;
+  --nav: 68px;
+  --dock: calc(max(var(--ime-height), var(--nav)) + var(--safe-bottom));
+  --column: min(100vw - 24px, 480px);
+  --room-glass-bg: #fff;
+  --room-glass-strong: #fff;
+  --room-glass-border: var(--ink);
+  --room-ink: var(--ink);
+  --room-ink-muted: #5d5864;
+  --room-accent: #5b4fa8;
+  --room-accent-bg: var(--ink);
+  --room-user-bg: #e4defa;
+  --room-bot-bg: #fff;
+  --room-shadow: none;
+  --room-ok: #1d7a57;
+  --room-warn: #96560f;
+  --room-err: #b3263c;
+  background: var(--page);
+  color: var(--ink);
+  font-family: 'LXGW Marker Gothic', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
+}
+/* After dark the page turns to night paper, so it does not glare. */
+body.comic-app[data-room-atmosphere='night'] {
+  --paper: #d6cfee;
+  --page: #1c1929;
+  --mine: #352f4f;
+  --line: #0c0a12;
+  --room-glass-bg: #e6e1f6;
+  --room-glass-strong: #e6e1f6;
+  --room-bot-bg: #f3f0fb;
+  --room-user-bg: #c3b8ee;
+  --room-ink-muted: #4d4759;
+}
+.comic-app button, .comic-app textarea, .comic-app input, .comic-app select { font-family: inherit; }
+.comic-app button { border: 3px solid var(--ink); border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none; min-height: 40px; font-size: 14px; }
+.comic-app button:focus-visible, .comic-app textarea:focus-visible { outline: 3px solid #5b7cff; outline-offset: 2px; }
+
+/* Pages */
+.comic-app [data-tab='chat'] #roomPage, .comic-app [data-tab='room'] #chatPage { display: none; }
+#chatPage {
+  position: fixed; inset: 0; bottom: var(--dock);
+  padding-top: calc(var(--safe-top) + 60px);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+#comic { flex: 1; min-height: 0; width: 100%; overflow: hidden auto; scrollbar-width: none; padding-bottom: 4px; }
+#comic::-webkit-scrollbar { display: none; }
+#comic > * { width: var(--column); margin-left: auto; margin-right: auto; }
+
+/* Top bar */
+.comic-app .room-topbar { height: calc(60px + var(--safe-top)); padding: calc(10px + var(--safe-top)) 12px 8px; max-width: 504px; margin: 0 auto; }
+.comic-app .room-pill { border: 3px solid var(--ink); border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; height: 40px; padding: 0 10px; font-size: 15px; }
+.comic-app .room-pill .room-title { font-weight: 400; }
+.comic-app .room-pill .room-sub { display: none; }
+.comic-app .room-pill .room-atm { background: none; padding: 0; font-size: 13px; font-weight: 400; }
+.comic-app .room-toolbar { gap: 4px; }
+.comic-app button.room-btn { padding: 0 9px; font-size: 14px; min-height: 40px; }
+@media (max-width: 400px) { .comic-app .room-pill .room-atm { display: none; } }
+
+/* Panels: --up is the drop of the top edge, --down the drop of the bottom edge, both on the left side */
+.strip { position: relative; min-height: 92px; }
+.strip > .ink, .strip > .paper { position: absolute; }
+.strip > .ink { inset: 0; background: var(--line); clip-path: polygon(0 var(--up), 100% 0, 100% calc(100% - var(--down)), 0 100%); }
+.strip > .paper, .strip > .art, .strip > .pal { inset: 4px; clip-path: polygon(0 var(--up), 100% 0, 100% calc(100% - var(--down)), 0 100%); }
+.strip > .paper { background: var(--paper); }
+.strip.mine > .paper { background: var(--mine); }
+.strip.is-new { animation: panel-in .24s ease-out backwards; }
+@keyframes panel-in { from { opacity: 0; transform: scale(.94); } }
+
+.strip.hers { min-height: 204px; }
+.strip.is-surprised { min-height: 226px; }
+.art { position: absolute; overflow: hidden; }
+.cast { --s: 477px; position: absolute; width: var(--s); height: var(--s); left: calc(37% - var(--s) * .463); top: -14px; }
+.cast img { width: 100%; height: 100%; display: block; }
+.is-surprised .cast { --s: 540px; top: -56px; }
+.has-caption .cast { --s: 440px; top: -8px; left: calc(50% - var(--s) * .463); }
+/* The live canvas replaces the still under it. */
+.stage-ready .cast:has(#stageHost) img, .stage-ready #roomSlot:has(#stageHost) img { visibility: hidden; }
+.comic-app #stageHost { position: absolute; inset: 0; width: 100%; height: 100%; }
+#comic #stageHost { pointer-events: none; }
+body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
+
+.tone { position: absolute; inset: 0; background: radial-gradient(circle, var(--ink) 1.7px, transparent 2px) 0 0 / 8px 8px; -webkit-mask-image: linear-gradient(transparent 20%, #000); mask-image: linear-gradient(transparent 20%, #000); }
+.is-surprised .tone {
+  background:
+    repeating-conic-gradient(from 3deg at 37% 58%, var(--ink) 0 1.1deg, transparent 1.6deg 7deg),
+    repeating-conic-gradient(from 0deg at 37% 58%, var(--ink) 0 .7deg, transparent 1.1deg 11deg);
+  -webkit-mask-image: radial-gradient(ellipse 230px 150px at 37% 58%, transparent 78%, #000);
+  mask-image: radial-gradient(ellipse 230px 150px at 37% 58%, transparent 78%, #000);
+}
+
+.balloon { position: absolute; right: 12px; top: 12px; color: #17151a; }
+.balloon svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: #fff; stroke: #17151a; stroke-width: 3; stroke-linejoin: round; }
+.balloon svg * { vector-effect: non-scaling-stroke; }
+.balloon .mend { stroke: none; }
+.balloon p { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; writing-mode: vertical-rl; white-space: pre-line; font-size: 21px; line-height: 1.38; letter-spacing: 1px; }
+.caption {
+  position: relative; margin: 0 16px; padding: 10px 14px; border: 3px solid var(--ink); background: #fff; color: #17151a;
+  font-size: 18px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.strip.has-caption { padding: 188px 0 calc(var(--down) + 14px); }
+.note, .narration { border: 3px solid var(--ink); background: var(--paper); color: var(--ink); font-size: 15px; line-height: 1.3; }
+.note { position: absolute; left: 0; top: var(--up); padding: 5px 10px; }
+#comic > .narration { width: fit-content; margin: 14px auto 0; padding: 7px 14px; }
+#comic > .narration:first-child { margin-top: 2px; }
+#comic > .older { width: fit-content; display: block; margin: 2px auto 10px; }
+
+.said {
+  position: relative; margin: 0; min-height: 112px; padding: calc(var(--up) / 2 + 22px) 24px calc(var(--down) / 2 + 22px);
+  display: flex; align-items: center; color: #fff; font-size: 21px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.has-pal .said { min-height: 136px; padding-left: 172px; }
+.pal { position: absolute; overflow: hidden; }
+.strip > .pal::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 146px; background: var(--paper); }
+.pal .cast { --s: 1040px; left: -697px; top: -494px; clip-path: inset(0 calc(100% - 843px) 0 0); }
+.gutter { position: absolute; inset: 0 auto 0 0; width: 170px; background: var(--line); clip-path: polygon(142px 0, 162px 0, 150px 100%, 130px 100%); }
+.gutter::after { content: ''; position: absolute; inset: 0; background: var(--page); clip-path: polygon(146px 0, 158px 0, 146px 100%, 134px 100%); }
+.dots { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; font-size: 28px; letter-spacing: 6px; color: var(--ink); }
+
+/* Composer: the next empty panel */
+.comic-app .room-composer {
+  position: static; transform: none; width: var(--column); padding: 6px 8px 6px 14px; border: 4px solid var(--ink); border-radius: 0;
+  backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--paper); align-items: center; flex: none; margin-bottom: 10px;
+}
+.composer-field { flex: 1; min-width: 0; }
+.composer-field label { display: block; font-size: 13px; color: var(--room-ink-muted); }
+.comic-app .room-composer textarea { display: block; width: 100%; font-size: 19px; padding: 4px 0; }
+.comic-app .room-composer textarea:focus-visible { outline: none; box-shadow: 0 3px 0 #5b7cff; }
+.comic-app .room-composer #btnSend { width: 50px; height: 50px; padding: 0; border-radius: 0; display: grid; place-items: center; }
+
+/* Tabs */
+.tabs { position: fixed; inset: auto 0 0; z-index: 14; height: calc(var(--nav) + var(--safe-bottom)); display: flex; border-top: 4px solid var(--ink); background: var(--paper); }
+.comic-app .tabs button { flex: 1; border: 0; padding: 0 0 var(--safe-bottom); background: var(--paper); font-size: 19px; letter-spacing: 1px; color: var(--ink); }
+.comic-app .tabs button[aria-pressed='true'] { background: var(--ink); color: #fff; }
+.comic-app .tabs button:active { transform: none; }
+.tabs .unread { display: none; width: 10px; height: 10px; border-radius: 50%; background: #ff5f93; margin-left: 8px; }
+.has-unread .tabs .unread { display: inline-block; }
+
+/* Room: --u is one room unit; the drawing is 390 x 760 units and stands on the tab bar */
+#roomPage { position: fixed; inset: 0; bottom: calc(var(--nav) + var(--safe-bottom)); overflow: hidden; background: #5e52a0; --u: calc((100dvh - var(--nav) - var(--safe-bottom)) / 760); }
+.scene { position: absolute; left: 50%; bottom: 0; width: calc(var(--u) * 390); height: calc(var(--u) * 760); transform: translateX(-50%); }
+.comic-app #roomBackdropHost { position: absolute; }
+.comic-app .gaming-room { contain: none; overflow: visible; }
+.gaming-room-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.gr-hop { animation: gr-hop 1.4s ease-in-out infinite; }
+@keyframes gr-hop { 0%, 60%, 100% { transform: none; } 80% { transform: translateY(-16px); } }
+#roomSlot { position: absolute; left: calc(var(--u) * -14); top: calc(var(--u) * 277); width: calc(var(--u) * 425); height: calc(var(--u) * 425); }
+#roomSlot > img { width: 100%; height: 100%; }
+#roomSlot #stageHost { cursor: pointer; }
+.room-dim { position: absolute; inset: 0 -3000px; pointer-events: none; opacity: 0; transition: opacity .35s; background: radial-gradient(circle at 50% 36%, rgba(70, 60, 170, .1) 0, rgba(40, 28, 100, .38) calc(var(--u) * 190), rgba(24, 16, 58, .76) calc(var(--u) * 430)); }
+.lights-off .room-dim { opacity: 1; }
+.comic-app #roomSpots button { position: absolute; min-height: 0; padding: 0; border: 0; background: transparent; }
+@media (hover: hover) { .comic-app #roomSpots button:hover { outline: 3px dashed #fff; } }
+.comic-app #btnLight { position: absolute; right: max(12px, calc(50% - 240px)); top: calc(var(--safe-top) + 58px); z-index: 6; }
+.comic-app .room-side-orbs { position: absolute; right: max(12px, calc(50% - 240px)); top: auto; bottom: 92px; transform: none; z-index: 7; flex-direction: row; gap: 6px; animation: none; }
+.comic-app .room-action-orb { width: auto; height: 44px; padding: 0 12px; border-radius: 0; font-size: 15px; font-weight: 400; box-shadow: none; }
+.comic-app .room-treat-popout { right: 0; top: auto; bottom: 52px; transform: none; border: 3px solid var(--ink); border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.comic-app .room-treat-pill { border-radius: 0; font-size: 15px; min-height: 42px; }
+.comic-app .room-latest-card {
+  position: absolute; left: 12px; right: 12px; bottom: 10px; transform: none; width: auto; max-width: 480px; margin: 0 auto; min-height: 72px; max-height: 40%;
+  border: 3px solid var(--ink); border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.comic-app .room-latest-text { font-size: 19px; line-height: 1.4; max-height: 100%; overflow-wrap: anywhere; }
+.comic-app #btnExpandLatest { flex: none; min-height: 44px; padding: 0 12px; background: #17151a; color: #fff; font-size: 15px; }
+#roomLatestSpeaker { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Drawers and dialogs in the same ink */
+.comic-app .room-drawer { box-shadow: none; border-left: 4px solid var(--ink); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.comic-app .drawer-header { border-bottom-width: 3px; }
+.comic-app .drawer-header h2 { font-size: 19px; font-weight: 400; color: var(--ink); }
+.comic-app .modal { border: 4px solid var(--ink); border-radius: 0; }
+.comic-app .modal h2 { font-size: 20px; font-weight: 400; }
+.comic-app .field label, .comic-app .privacy-note, .comic-app .keepalive-sub, .comic-app .hours-row { font-size: 13px; }
+.comic-app .field input, .comic-app .field select, .comic-app .field textarea, .comic-app .hours-row input[type='number'] { border: 2px solid var(--ink); border-radius: 0; font-size: 16px; background: #fff; }
+.comic-app .privacy-note, .comic-app section.card, .comic-app .metric, .comic-app .diff-box, .comic-app .keepalive-row { border-radius: 0; }
+.comic-app .bubble { border: 2px solid var(--ink); border-radius: 0; font-size: 16px; }
+.comic-app .proactive-badge { border-radius: 0; font-size: 12px; }
+.comic-app .proactive-reason { font-size: 13px; }
+.comic-app .toast { border: 3px solid var(--ink); border-radius: 0; font-size: 15px; }
+.comic-app .diary-entry p, .comic-app .diary-empty { font-size: 16px; }
+.comic-app .diary-entry h3, .comic-app .diary-entry small { font-size: 13px; font-weight: 400; }
+
+@media (prefers-reduced-motion: reduce) {
+  .strip.is-new, .gr-hop, .bubble.typing span { animation: none; }
+}

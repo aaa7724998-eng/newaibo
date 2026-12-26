@@ -21,6 +21,8 @@ import { createAmbientBridge } from '../native/ambient-bridge.js';
 import { createNativeBridge } from '../native/bridge.js';
 import { createLive2DController } from '../stage/live2d-controller.js';
 import { createParticleLayer } from '../stage/particles.js';
+import { createComicPage, lastBeat } from './comic.js';
+import { pickLine, renderGamingRoomMarkup, ROOM_HELLO, ROOM_SPOTS, spotLines } from './gaming-room.js';
 import { createPwaProactiveController } from './proactive.js';
 import {
   exportBackupJson,
@@ -48,8 +50,6 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const layoutEl = $('layout');
 const messagesEl = $('messages');
-const latestOverlayEl = $('roomLatestOverlay');
-const latestSpeakerEl = $('roomLatestSpeaker');
 const latestTextEl = $('roomLatestText');
 const roomAtmBadge = $('roomAtmBadge');
 const composerEl = $<HTMLFormElement>('composer');
@@ -114,40 +114,74 @@ const SOURCE_LABELS: Record<string, string> = {
   unfinished: 'Unfinished Thread（未完話題）',
 };
 
-let glowTimer: number | null = null;
+type Tab = 'chat' | 'room';
 
-function updateLatestOverlay(
-  overrideText: string | null = null,
-  isProactive = false,
-  sourceLabel = '',
-): void {
-  if (overrideText !== null) {
-    latestSpeakerEl.textContent = isProactive
-      ? `Aibo · 主動${sourceLabel ? ` · ${sourceLabel}` : ''}`
-      : 'Aibo';
-    latestTextEl.textContent = overrideText;
-  } else {
-    const lastAssistant = [...history].reverse().find((t) => t.role === 'assistant');
-    if (lastAssistant) {
-      const p = lastAssistant.proactive;
-      latestSpeakerEl.textContent = p
-        ? `Aibo · 主動（${SOURCE_LABELS[p.source] || p.source}）`
-        : 'Aibo';
-      latestTextEl.textContent = lastAssistant.content;
-    } else {
-      latestSpeakerEl.textContent = 'Aibo';
-      latestTextEl.textContent = settings.apiKey.trim()
-        ? '我在窗邊等你，隨便跟我說點什麼吧。'
-        : '我在窗邊等你，點右上角「設定」填入 API Key 就能開始聊天。';
-    }
+const comic = createComicPage({ scroller: $('comic'), stage: $('stageHost') });
+/** Something she said in the room that has not become part of the conversation yet. */
+let roomLine = '';
+
+function currentTab(): Tab {
+  return layoutEl.dataset.tab === 'room' ? 'room' : 'chat';
+}
+
+function showRoomCard(text: string, line = ''): void {
+  roomLine = line;
+  latestTextEl.textContent = text;
+  $('btnExpandLatest').textContent = line ? '聊這個' : '去聊天';
+}
+
+function updateLatestOverlay(overrideText: string | null = null, isProactive = false): void {
+  if (isProactive && currentTab() === 'room') document.body.classList.add('has-unread');
+  const last = overrideText ?? [...history].reverse().find((t) => t.role === 'assistant')?.content;
+  if (last) showRoomCard(last);
+}
+
+function emptyComicText(): string {
+  return settings.apiKey.trim()
+    ? '隨便跟我說點什麼吧。'
+    : '先點右上角「設定」，貼上你的 API Key，我們就能聊了。金鑰只會留在這台裝置。';
+}
+
+/** The live canvas follows her: newest panel in the chat, or her chair in the room. */
+function placeStage(): void {
+  const slot = currentTab() === 'room' ? $('roomSlot') : comic.liveSlot();
+  const stage = $('stageHost');
+  if (slot && stage.parentElement !== slot) {
+    slot.insertBefore(stage, slot.querySelector('#particleLayer'));
+    live2d.fit();
   }
-  if (isProactive) {
-    latestOverlayEl.classList.add('is-proactive-glow');
-    if (glowTimer !== null) window.clearTimeout(glowTimer);
-    glowTimer = window.setTimeout(() => latestOverlayEl.classList.remove('is-proactive-glow'), 8000);
-  } else if (overrideText === null && history.length === 0) {
-    latestOverlayEl.classList.remove('is-proactive-glow');
+}
+
+function setTab(tab: Tab): void {
+  const changed = tab !== currentTab();
+  layoutEl.dataset.tab = tab;
+  $('tabChat').setAttribute('aria-pressed', String(tab === 'chat'));
+  $('tabRoom').setAttribute('aria-pressed', String(tab === 'room'));
+  setActiveDrawer(null);
+  placeStage();
+  if (tab === 'chat') {
+    document.body.classList.remove('has-unread');
+    $('comic').scrollTop = $('comic').scrollHeight;
+  } else if (changed) {
+    const hello = pickLine(ROOM_HELLO[room.getAtmosphere()], roomLine);
+    showRoomCard(hello, hello);
   }
+  live2d.notifyActivity();
+}
+
+/** What she just said in the room becomes a real line of hers, so she knows she said it. */
+function continueInChat(): void {
+  const line = roomLine;
+  if (line && !busy) {
+    const timestamp = new Date().toISOString();
+    session.noteAssistantTurn?.(line, timestamp);
+    history.push({ role: 'assistant', content: line, timestamp });
+    saveHistory(storage, history);
+    proactive.notifyUserActivity();
+    void syncNativeProactive();
+    renderHistory(false, false);
+  }
+  setTab('chat');
 }
 
 let ambientProactiveRef: ReturnType<typeof createAmbientProactiveBridge> | null = null;
@@ -171,11 +205,7 @@ const proactive = createPwaProactiveController({
     saveNotebook(storage, event.notebook);
     saveLastTrace(storage, lastTrace);
     renderHistory(false, false);
-    updateLatestOverlay(
-      event.turn.content,
-      true,
-      SOURCE_LABELS[event.turn.proactive?.source || ''] || '',
-    );
+    updateLatestOverlay(event.turn.content, true);
     triggerSpeechAffect(event.turn.content, true, event.turn.proactive?.source);
     live2d.notifyActivity();
     void native.haptic('proactive');
@@ -240,6 +270,8 @@ function updateHeaderStatus(): void {
 }
 
 function renderHistory(showResumeDivider: boolean, typing = false): void {
+  comic.render(history, { thinking: typing, emptyText: emptyComicText() });
+  if (currentTab() === 'chat') placeStage();
   messagesEl.innerHTML = '';
   if (history.length === 0 && !typing) {
     const empty = document.createElement('div');
@@ -508,7 +540,7 @@ async function drainPendingNativeProactive(): Promise<void> {
   const latest = pending[pending.length - 1];
   proactive.noteBackgroundMessages(pending.length, Date.parse(latest.createdAt) || Date.now());
   renderHistory(false, false);
-  updateLatestOverlay(latest.content, true, SOURCE_LABELS[latest.source] || '');
+  updateLatestOverlay(latest.content, true);
   triggerSpeechAffect(latest.content, true, latest.source);
   live2d.notifyActivity();
   renderXray();
@@ -567,7 +599,7 @@ function closeSettings(): void {
 function setActiveDrawer(mode: 'chat' | 'xray' | null): void {
   layoutEl.classList.toggle('chat-open', mode === 'chat');
   layoutEl.classList.toggle('xray-open', mode === 'xray');
-  $('btnToggleChat').textContent = mode === 'chat' ? '回房間' : '紀錄';
+  $('btnToggleChat').textContent = mode === 'chat' ? '回漫畫' : '文字';
   $('btnToggleXray').textContent = mode === 'xray' ? '關閉 X-Ray' : 'X-Ray';
 }
 
@@ -587,7 +619,6 @@ async function handleSend(): Promise<void> {
   proactive.notifyUserActivity();
   live2d.notifyActivity();
   sendBtn.disabled = true;
-  latestOverlayEl.classList.remove('is-proactive-glow');
   inputEl.value = '';
   autoResizeInput();
 
@@ -827,7 +858,9 @@ inputEl.addEventListener('keydown', (e) => {
 $('btnToggleChat').addEventListener('click', () => {
   setActiveDrawer(layoutEl.classList.contains('chat-open') ? null : 'chat');
 });
-$('btnExpandLatest').addEventListener('click', () => setActiveDrawer('chat'));
+$('btnExpandLatest').addEventListener('click', continueInChat);
+$('tabChat').addEventListener('click', () => setTab('chat'));
+$('tabRoom').addEventListener('click', () => setTab('room'));
 $('btnCloseChat').addEventListener('click', () => setActiveDrawer(null));
 $('btnToggleXray').addEventListener('click', () => {
   setActiveDrawer(layoutEl.classList.contains('xray-open') ? null : 'xray');
@@ -990,33 +1023,39 @@ if (!native.isNative && 'serviceWorker' in navigator) {
   });
 }
 
-// Mount Cozy Room backdrop & Live2D Aibo stage
+// Mount her gaming room & the Live2D Aibo stage
 const roomOverride = parseRoomAtmosphere(new URLSearchParams(window.location.search).get('room'));
 const room = createCozyRoomController({
   host: $('roomBackdropHost'),
   initialOverride: roomOverride,
+  renderMarkup: renderGamingRoomMarkup,
   onAtmosphereChange: (atm) => {
     roomAtmBadge.textContent = ROOM_ATMOSPHERE_LABELS[atm] || atm;
+    setLights(atm !== 'night');
   },
 });
 room.mount();
 
+function setLights(on: boolean): void {
+  document.body.classList.toggle('lights-off', !on);
+  $('btnLight').textContent = on ? '關燈' : '開燈';
+}
+$('btnLight').addEventListener('click', () => {
+  const on = document.body.classList.contains('lights-off');
+  setLights(on);
+  const line = on ? '好亮，眼睛痛。' : '這樣才有打電動的感覺。';
+  showRoomCard(line, line);
+});
+
 const stageHost = $('stageHost');
-const whisperEl = $('roomWhisper');
 const treatPopout = $('treatPopout');
 const treatBtn = $('btnToggleTreats');
-let whisperTimer: number | null = null;
-
-function showWhisper(text: string): void {
-  whisperEl.textContent = text;
-  whisperEl.classList.add('show');
-  if (whisperTimer !== null) window.clearTimeout(whisperTimer);
-  whisperTimer = window.setTimeout(() => whisperEl.classList.remove('show'), 3200);
-}
 
 const live2d = createLive2DController({
   host: stageHost,
   frameCapPreference: devicePrefs.frameCap,
+  // Without WebGL the stills in each panel carry the whole page.
+  onStatusChange: (status) => document.body.classList.toggle('stage-ready', status === 'ready'),
 });
 void live2d.mount();
 stageHost.addEventListener('pointerdown', () => live2d.notifyActivity());
@@ -1047,7 +1086,7 @@ const blender = createExpressionBlender({ live2d, onChange: renderAffectCard });
 
 function triggerSpeechAffect(text: string, isProactive: boolean, proactiveSource?: string): void {
   blender.applyAffect(inferAffect({
-    replyText: text,
+    replyText: lastBeat(text),
     isProactive,
     proactiveSource,
     atmosphere: room.getAtmosphere(),
@@ -1063,7 +1102,7 @@ const interactions = createStageInteractions({
     live2d.notifyActivity();
     if (ev.kind === 'head-pat') void native.haptic('pat');
     else if (ev.kind === 'feed') void native.haptic('feed');
-    showWhisper(ev.whisper);
+    showRoomCard(ev.whisper, ev.whisper);
     blender.applyAffect(inferAffect({
       interactionKind: ev.kind,
       interactionStreak: ev.streak,
@@ -1075,6 +1114,21 @@ const interactions = createStageInteractions({
     if (accepted) renderProactivePanel();
   },
 });
+
+for (const spot of ROOM_SPOTS) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.setAttribute('aria-label', spot.label);
+  const [x, y, w, h] = spot.box;
+  btn.style.cssText = `left:calc(var(--u)*${x});top:calc(var(--u)*${y});width:calc(var(--u)*${w});height:calc(var(--u)*${h})`;
+  btn.addEventListener('click', () => {
+    const line = pickLine(spotLines(spot, room.getAtmosphere()), roomLine);
+    showRoomCard(line, line);
+    live2d.notifyActivity();
+    blender.applyAffect({ emotion: spot.emotion, intensity: 0.86, reasons: [`房間：${spot.label}`] });
+  });
+  $('roomSpots').appendChild(btn);
+}
 
 live2d.setTickerHook((dt) => {
   interactions.tick(dt);
@@ -1109,7 +1163,7 @@ for (const treat of DAILY_TREATS) {
   btn.type = 'button';
   btn.className = 'room-treat-pill';
   btn.dataset.treatId = treat.id;
-  btn.textContent = `${treat.emoji} ${treat.label}`;
+  btn.textContent = treat.label;
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     live2d.notifyActivity();
@@ -1193,7 +1247,7 @@ $('btnAmbClear').addEventListener('click', () => {
 
 window.addEventListener('aibo:open-proactive', () => {
   void drainPendingNativeProactive();
-  setActiveDrawer('chat');
+  setTab('chat');
 });
 
 native.onAppStateChange((isActive) => {

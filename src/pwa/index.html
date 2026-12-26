@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#f5eadb" />
+  <meta name="theme-color" content="#ffffff" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -12,14 +12,54 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
   <link rel="stylesheet" href="./stage/cozy-room.css" />
+  <link rel="stylesheet" href="./fonts/marker-gothic.css" />
+  <link rel="stylesheet" href="./comic.css" />
   <script defer src="./vendor/pixi.min.js"></script>
   <script defer src="./vendor/live2dcubismcore.min.js"></script>
   <script defer src="./vendor/cubism4.min.js"></script>
-  <title>Aibo 的家 · newaibo</title>
+  <title>Aibo</title>
 </head>
-<body data-room-atmosphere="day">
-  <div id="layout" class="room-app">
-    <div id="roomBackdropHost"></div>
+<body class="comic-app" data-room-atmosphere="day">
+  <div id="layout" class="room-app" data-tab="chat">
+    <section id="roomPage" aria-label="Aibo 的電競房">
+      <div class="scene">
+        <div id="roomBackdropHost"></div>
+        <div id="roomSlot">
+          <img src="./faces/calm.webp" alt="" />
+          <div id="particleLayer" class="stage-particle-layer" aria-hidden="true"></div>
+        </div>
+        <div class="room-dim" aria-hidden="true"></div>
+        <div id="roomSpots"></div>
+      </div>
+      <button id="btnLight" type="button">關燈</button>
+      <div id="sideOrbs" class="room-side-orbs" aria-label="跟她互動">
+        <button id="btnQuickPat" class="room-action-orb" type="button">摸頭</button>
+        <div class="room-orb-cluster">
+          <div id="treatPopout" class="room-treat-popout" role="menu" aria-label="選一個請她"></div>
+          <button id="btnToggleTreats" class="room-action-orb" type="button">請她吃</button>
+        </div>
+      </div>
+      <div id="roomLatestOverlay" class="room-latest-card" aria-live="polite">
+        <span id="roomLatestSpeaker">Aibo</span>
+        <div id="roomLatestText" class="room-latest-text"></div>
+        <button id="btnExpandLatest" type="button">聊這個</button>
+      </div>
+    </section>
+
+    <section id="chatPage" aria-label="聊天">
+      <div id="comic" role="log" aria-live="off">
+        <div id="stageHost" aria-label="Aibo Live2D 舞台"></div>
+      </div>
+      <form id="composer" class="room-composer">
+        <div class="composer-field">
+          <label for="input">下一格換你</label>
+          <textarea id="input" rows="1" placeholder="跟她說點什麼"></textarea>
+        </div>
+        <button id="btnSend" class="primary" type="submit" aria-label="送出">
+          <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+        </button>
+      </form>
+    </section>
 
     <header class="room-topbar">
       <div class="room-pill">
@@ -29,46 +69,17 @@
         <span id="modelBadge" class="room-sub">gemini-3.5-flash-lite</span>
       </div>
       <div class="room-toolbar">
-        <button id="btnToggleChat" class="room-btn" type="button">紀錄</button>
+        <button id="btnToggleChat" class="room-btn" type="button">文字</button>
         <button id="btnOpenLife" class="room-btn" type="button">日記</button>
         <button id="btnToggleXray" class="room-btn" type="button">X-Ray</button>
         <button id="btnOpenSettings" class="room-btn" type="button">設定</button>
       </div>
     </header>
 
-    <div class="room-live2d-zone">
-      <div id="stageHost" aria-label="Aibo Live2D 舞台"></div>
-      <div id="particleLayer" class="stage-particle-layer" aria-hidden="true"></div>
-    </div>
-
-    <div id="roomWhisper" class="room-whisper-pill" role="status" aria-live="polite"></div>
-
-    <div id="sideOrbs" class="room-side-orbs" aria-label="親密互動與小物">
-      <button id="btnQuickPat" class="room-action-orb" type="button" title="摸摸頭" aria-label="摸摸頭">
-        <span class="orb-ico">🤍</span>
-        <span>摸頭</span>
-      </button>
-      <div class="room-orb-cluster">
-        <div id="treatPopout" class="room-treat-popout" role="menu" aria-label="選擇日常小物"></div>
-        <button id="btnToggleTreats" class="room-action-orb" type="button" title="日常小物" aria-label="展開日常小物托盤">
-          <span class="orb-ico">🍵</span>
-          <span>小物</span>
-        </button>
-      </div>
-    </div>
-
-    <section id="roomLatestOverlay" class="room-latest-card" aria-live="polite">
-      <div class="room-latest-meta">
-        <span id="roomLatestSpeaker" class="room-latest-speaker">Aibo</span>
-        <button id="btnExpandLatest" class="room-latest-expand" type="button">展開紀錄 ↗</button>
-      </div>
-      <div id="roomLatestText" class="room-latest-text">我在窗邊等你，點右上角「設定」填入 API Key 就能開始聊天。</div>
-    </section>
-
-    <form id="composer" class="room-composer">
-      <textarea id="input" rows="1" placeholder="跟 Aibo 說點什麼…"></textarea>
-      <button id="btnSend" class="primary" type="submit">送出</button>
-    </form>
+    <nav class="tabs" aria-label="分頁">
+      <button id="tabChat" type="button" aria-pressed="true">聊天<span class="unread"></span></button>
+      <button id="tabRoom" type="button" aria-pressed="false">她的電競房</button>
+    </nav>
 
     <aside id="chatDrawer" class="room-drawer" aria-label="完整對話紀錄">
       <div class="drawer-header">
