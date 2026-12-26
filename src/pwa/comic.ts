@@ -1,3 +1,4 @@
+import { backdropSvg, balloonSvg, markSvg, voiceOf } from './effects.js';
 import { castFaces, type Face } from './faces.js';
 import { hamsterMood, hamsterSvg } from './hamster.js';
 import type { PwaChatTurn } from './storage.js';
@@ -11,6 +12,9 @@ const HAMSTER_MAX_CHARS = 26;
 const COLUMN_MAX_CHARS = 7;
 /** These faces come with lettering of their own, where a balloon would sit. */
 const DRAWN_WORDS: readonly Face[] = ['objection', 'sad'];
+/** The lowest a balloon panel gets, and how far down her mouth reaches in it, in px. */
+const MIN_PANEL = 204;
+const FACE_BOTTOM = 222;
 const PANEL_BEAT_MS = 600;
 const NARRATION_GAP_MS = 3 * 60 * 60_000;
 const SLANTS = [26, 10, 24, 14] as const;
@@ -114,9 +118,6 @@ export function buildPanels(turns: readonly PwaChatTurn[], opts: { now: number; 
   return panels;
 }
 
-const BALLOON_SVG = `<svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
-<path class="tail" d="M12 66L-16 84L30 86Z"/><ellipse cx="50" cy="50" rx="50" ry="50"/><path class="mend" d="M12 64L-11 82L34 82Z"/></svg>`;
-
 export interface ComicPageOptions {
   scroller: HTMLElement;
   /** The one live canvas. It sits in her newest panel; older panels keep a still. */
@@ -180,7 +181,12 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
     strip.classList.add(`is-${panel.face}`, panel.balloon ? 'has-balloon' : 'has-caption');
     const art = el('div', 'art');
     const box = cast(panel.face);
-    art.append(el('div', 'tone'), box);
+    const tone = el('div', 'tone');
+    const backdrop = backdropSvg(panel.face);
+    if (backdrop) tone.innerHTML = backdrop;
+    tone.classList.toggle('plain', !backdrop);
+    art.append(tone, box);
+    if (!panel.note) art.insertAdjacentHTML('beforeend', markSvg(panel.face));
     strip.appendChild(art);
     if (panel.balloon) {
       const cols = balloonColumns(panel.text);
@@ -188,9 +194,14 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
       const balloon = el('div', 'balloon');
       balloon.style.width = `${cols.length * 29 + 36}px`;
       balloon.style.height = `${height}px`;
-      balloon.innerHTML = BALLOON_SVG;
+      const voice = voiceOf(panel.text, panel.face);
+      balloon.classList.add(`says-${voice}`);
+      balloon.innerHTML = balloonSvg(voice);
       balloon.appendChild(el('p', '', cols.join('\n')));
-      strip.style.minHeight = `${height + slant + 24}px`;
+      const panelHeight = Math.max(MIN_PANEL, height + slant + 24);
+      strip.style.minHeight = `${panelHeight}px`;
+      // Low panels move the camera down, so her eyes and mouth are never cut off.
+      box.style.setProperty('--tilt', `${Math.min(0, Math.round(panelHeight - slant * 0.7 - FACE_BOTTOM))}px`);
       strip.appendChild(balloon);
     } else {
       strip.appendChild(el('p', 'caption', panel.text));

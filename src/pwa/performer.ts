@@ -1,4 +1,5 @@
 import type { RoomAtmosphere } from '../stage/cozy-room.js';
+import { DRAWN } from './drawn-faces.js';
 import { CHAT_POSES, ROOM_PROPS, type Face, type Pose } from './faces.js';
 
 /** Moves her: a held face, short acts on top of it, speech, blinking and breathing. */
@@ -43,8 +44,8 @@ export const ACTS = {
     { pose: { ...ROOM_PROPS.keyboard, ParamAngleX: -12, ParamAngleZ: -8 }, ms: 1700, hands: true },
     { pose: { ...ROOM_PROPS.keyboard, ParamAngleX: 12, ParamAngleZ: 8 }, ms: 1700, hands: true },
   ],
-  win: [{ pose: face('laugh'), ms: 1800 }],
-  lose: [{ pose: face('sulk'), ms: 2200 }],
+  win: [{ pose: face('scheming'), ms: 1500 }, { pose: face('laugh'), ms: 1600 }],
+  lose: [{ pose: face('dizzy'), ms: 1300 }, { pose: face('pout'), ms: 1900 }],
   patted: [
     { pose: { ParamEyeLOpen: 0.1, ParamEyeROpen: 0.1, ParamMouthForm: 1, ParamAngleY: -14, ParamAngleZ: 7 }, ms: 420 },
     { pose: { ParamEyeLOpen: 0, ParamEyeROpen: 0, ParamMouthForm: 1, ParamAngleY: -10, ParamAngleZ: -7 }, ms: 420 },
@@ -52,7 +53,7 @@ export const ACTS = {
   ],
   melted: [
     { pose: { ParamEyeLOpen: 0, ParamEyeROpen: 0, ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamMouthForm: 1, ParamMouthOpenY: 0.5, ParamAngleY: -12, ParamAngleZ: 12 }, ms: 700 },
-    { pose: face('shy'), ms: 1900 },
+    { pose: face('flustered'), ms: 1900 },
   ],
   poked: [
     { pose: { ParamEyeLOpen: 0, ParamEyeROpen: 0, ParamAngleX: 26, ParamAngleZ: 13, ParamMouthOpenY: 0.4, ParamMouthForm: -0.6 }, ms: 320 },
@@ -64,7 +65,7 @@ export const ACTS = {
   ],
   furious: [{ pose: face('angry'), ms: 2900, hands: true }],
   treat: [
-    { pose: { ...ROOM_PROPS.desk, ...CHAT_POSES.happy, ParamAngleY: -10 }, ms: 1300 },
+    { pose: { ...ROOM_PROPS.desk, ...CHAT_POSES.drool, ParamAngleY: -10 }, ms: 1300 },
     { pose: { ...ROOM_PROPS.desk, ParamEyeLOpen: 0, ParamEyeROpen: 0, ParamMouthOpenY: 1, ParamAngleY: -18 }, ms: 420 },
     { pose: { ...ROOM_PROPS.desk, ParamEyeLOpen: 0, ParamEyeROpen: 0, ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamMouthForm: 1, ParamAngleZ: 6 }, ms: 2300 },
   ],
@@ -135,9 +136,10 @@ export function sampleCurve(keys: Curves[number]['keys'], t: number): number {
   return stepped ? v0 : v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
 }
 
+const LID_MS = 75;
 const HAND_LOOP_SECONDS = 1.767;
 /** Face and body angles glide; everything named Param<number> is a drawing that is either there or not. */
-const isDrawing = (id: string) => /^Param\d*$/.test(id);
+const isDrawing = (id: string) => id === DRAWN || /^Param\d*$/.test(id);
 const restOf = (id: string) => (id === 'ParamEyeLOpen' || id === 'ParamEyeROpen' ? 1 : 0);
 const LIVE_PARAMS = ['ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamBodyAngleX', 'ParamBodyAngleZ', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamMouthOpenY'];
 const ALL_PARAMS = [...new Set([
@@ -146,6 +148,8 @@ const ALL_PARAMS = [...new Set([
 
 export interface PerformerOptions {
   write: (params: Record<string, number>) => void;
+  /** Which of our own drawings is on her face, 0 for none. */
+  draw?: (index: number, clock: number, eyelids: number) => void;
   /** Asks for a smooth frame rate for this long. */
   wake: (ms: number) => void;
   curves?: () => Curves;
@@ -164,7 +168,7 @@ export interface Performer {
   getState: () => PerformerState;
 }
 
-export function createPerformer({ write, wake, curves, random = Math.random, still = false }: PerformerOptions): Performer {
+export function createPerformer({ write, draw, wake, curves, random = Math.random, still = false }: PerformerOptions): Performer {
   const now = new Map(ALL_PARAMS.map((id) => [id, restOf(id)]));
   let held: Face = 'calm';
   let act: { name: ActName; beats: Act; index: number; left: number; done?: () => void } | null = null;
@@ -173,6 +177,8 @@ export function createPerformer({ write, wake, curves, random = Math.random, sti
   let blinkAt = -1000;
   let talkFrom = 0;
   let talkUntil = 0;
+  let posed: Pose = CHAT_POSES.calm;
+  let swapAt = 0;
   let gaze = { x: 0, y: 0, until: 0 };
   let look = { x: 0, y: 0 };
 
@@ -198,11 +204,18 @@ export function createPerformer({ write, wake, curves, random = Math.random, sti
     advance(dt);
     const beat = act?.beats[act.index];
     const pose: Pose = beat?.pose ?? CHAT_POSES[held];
+    if (pose !== posed) {
+      // Swap drawings behind closed eyes, so nothing seems to jump.
+      const swaps = ALL_PARAMS.some((id) => isDrawing(id) && (pose[id] ?? 0) !== (now.get(id) ?? 0));
+      posed = pose;
+      swapAt = swaps && !still ? clock + LID_MS : clock;
+      if (swaps && !still) blinkAt = clock;
+    }
     const ease = 1 - Math.exp(-dt / 95);
     for (const id of ALL_PARAMS) {
       const target = pose[id] ?? restOf(id);
       const from = now.get(id) ?? target;
-      now.set(id, isDrawing(id) ? target : from + (target - from) * ease);
+      now.set(id, isDrawing(id) ? (clock >= swapAt ? target : from) : from + (target - from) * ease);
     }
     const out: Record<string, number> = Object.fromEntries(now);
 
@@ -213,6 +226,9 @@ export function createPerformer({ write, wake, curves, random = Math.random, sti
       const room = act ? 0.3 : 1;
       out.ParamAngleX += room * (look.x * 14 + Math.sin(clock / 2300) * 2.6);
       out.ParamAngleY += room * (-look.y * 9 + Math.sin(clock / 1700) * 1.4);
+      // A small dip and rebound right after a new expression lands.
+      const since = clock - swapAt;
+      if (since >= 0 && since < 700) out.ParamAngleY -= 11 * Math.exp(-since / 150) * Math.cos(since / 62);
       out.ParamAngleZ += Math.sin(clock / 2900) * 1.8;
       out.ParamBodyAngleX += Math.sin(clock / 2600) * 1.6;
       out.ParamEyeBallX += room * look.x * 0.6;
@@ -223,7 +239,7 @@ export function createPerformer({ write, wake, curves, random = Math.random, sti
       blinkAt = clock;
       nextBlink = clock + (random() < 0.16 ? 260 : 2200 + random() * 3600);
     }
-    const lid = Math.min(1, Math.abs((clock - blinkAt) / 75 - 1));
+    const lid = Math.min(1, Math.abs((clock - blinkAt) / LID_MS - 1));
     out.ParamEyeLOpen *= lid;
     out.ParamEyeROpen *= lid;
 
@@ -235,6 +251,8 @@ export function createPerformer({ write, wake, curves, random = Math.random, sti
       const t = (clock / 1000) % HAND_LOOP_SECONDS;
       for (const { id, keys } of curves()) out[id] = sampleCurve(keys, t);
     }
+    draw?.(out[DRAWN] ?? 0, still ? 0 : clock, lid);
+    delete out[DRAWN];
     write(out);
   };
 

@@ -20,6 +20,7 @@ import { createNativeBridge } from '../native/bridge.js';
 import { createLive2DController } from '../stage/live2d-controller.js';
 import { createParticleLayer } from '../stage/particles.js';
 import { createComicPage } from './comic.js';
+import { createFacePainter, type FacePainter } from './face-painter.js';
 import { FACE_LABELS, FACES } from './faces.js';
 import { pickLine, renderGamingRoomMarkup, ROOM_HELLO, ROOM_SPOTS, spotLines } from './gaming-room.js';
 import { createPerformer, pickHabit, readCurves, type ActName, type Curves } from './performer.js';
@@ -1056,9 +1057,14 @@ const stageHost = $('stageHost');
 const treatPopout = $('treatPopout');
 const treatBtn = $('btnToggleTreats');
 
+let facePainter: FacePainter | null = null;
 const live2d = createLive2DController({
   host: stageHost,
   frameCapPreference: devicePrefs.frameCap,
+  onModel: (model) => {
+    const { PIXI } = window as unknown as { PIXI: { Texture: { from: (canvas: HTMLCanvasElement) => unknown } } };
+    facePainter = createFacePainter(model, (canvas) => PIXI.Texture.from(canvas));
+  },
   // Without WebGL the stills in each panel carry the whole page.
   onStatusChange: (status) => document.body.classList.toggle('stage-ready', status === 'ready'),
 });
@@ -1077,6 +1083,7 @@ void fetch('./models/ug/loop.motion3.json')
 
 const performer = createPerformer({
   write: (params) => live2d.setParameters(params, true),
+  draw: (index, clock, eyelids) => facePainter?.show(index, clock, eyelids),
   wake: (ms) => live2d.notifyActivity(ms),
   curves: () => handCurves,
   still: window.matchMedia('(prefers-reduced-motion: reduce)').matches,

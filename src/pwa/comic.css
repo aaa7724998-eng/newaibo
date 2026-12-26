@@ -76,7 +76,7 @@ body.comic-app[data-room-atmosphere='night'] {
 .strip.is-surprised { min-height: 226px; }
 .art { position: absolute; overflow: hidden; }
 /* The frame is 1.4 times as wide as tall, so lettering beside her head fits. */
-.cast { --s: 477px; position: absolute; width: calc(var(--s) * 1.4); height: var(--s); left: calc(37% - var(--s) * .663); top: -14px; }
+.cast { --s: 477px; position: absolute; width: calc(var(--s) * 1.4); height: var(--s); left: calc(37% - var(--s) * .663); top: -14px; margin-top: var(--tilt, 0); }
 .cast img { width: 100%; height: 100%; display: block; }
 .is-surprised .cast { --s: 540px; top: -56px; }
 .has-caption .cast { --s: 440px; top: -8px; left: calc(50% - var(--s) * .663); }
@@ -90,14 +90,16 @@ body.comic-app[data-room-atmosphere='night'] {
 .comic-app #stageHost { pointer-events: none; }
 body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
 
-.tone { position: absolute; inset: 0; background: radial-gradient(circle, var(--ink) 1.7px, transparent 2px) 0 0 / 8px 8px; -webkit-mask-image: linear-gradient(transparent 20%, #000); mask-image: linear-gradient(transparent 20%, #000); }
-.is-surprised .tone {
-  background:
-    repeating-conic-gradient(from 3deg at 37% 58%, var(--ink) 0 1.1deg, transparent 1.6deg 7deg),
-    repeating-conic-gradient(from 0deg at 37% 58%, var(--ink) 0 .7deg, transparent 1.1deg 11deg);
-  -webkit-mask-image: radial-gradient(ellipse 230px 150px at 37% 58%, transparent 78%, #000);
-  mask-image: radial-gradient(ellipse 230px 150px at 37% 58%, transparent 78%, #000);
-}
+.tone { position: absolute; inset: 0; }
+.tone.plain { background: radial-gradient(circle, var(--ink) 1.7px, transparent 2px) 0 0 / 8px 8px; -webkit-mask-image: linear-gradient(transparent 20%, #000); mask-image: linear-gradient(transparent 20%, #000); }
+.backdrop { width: 100%; height: 100%; display: block; }
+.mark { position: absolute; left: 12px; top: calc(var(--up) + 8px); width: 46px; height: 46px; overflow: visible; filter: drop-shadow(1.6px 0 #fff) drop-shadow(-1.6px 0 #fff) drop-shadow(0 1.6px #fff) drop-shadow(0 -1.6px #fff); animation: mark-in .3s cubic-bezier(.3, 1.8, .5, 1) backwards; }
+@keyframes mark-in { from { transform: scale(0); } }
+/* Only the newest panel twinkles; the rest of the page rests. */
+.fx-twinkle { transform-box: fill-box; transform-origin: center; }
+.strip:has(#stageHost) .fx-twinkle { animation: twinkle 1.6s ease-in-out infinite alternate; }
+.strip:has(#stageHost) .fx-twinkle.late { animation-delay: -1.6s; }
+@keyframes twinkle { from { transform: scale(.55); } }
 
 .balloon { position: absolute; right: 12px; top: 12px; color: #17151a; }
 .balloon svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: #fff; stroke: #17151a; stroke-width: 3; stroke-linejoin: round; }
@@ -193,5 +195,5 @@ body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
 .comic-app .diary-entry h3, .comic-app .diary-entry small { font-size: 13px; font-weight: 400; }
 
 @media (prefers-reduced-motion: reduce) {
-  .strip.is-new, .said-char, .hamster-shake, .gr-hop, .bubble.typing span { animation: none; }
+  .strip:has(#stageHost) .fx-twinkle, .strip.is-new, .said-char, .mark, .hamster-shake, .gr-hop, .bubble.typing span { animation: none; }
 }

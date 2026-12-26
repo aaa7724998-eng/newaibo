@@ -49,6 +49,7 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
     activeWindowMs = 4000,
     frameCapPreference = 'auto',
     onStatusChange,
+    onModel,
   } = options;
   const win: PixiWindow = options.win ?? (window as unknown as PixiWindow);
   const doc: Document = options.doc ?? document;
@@ -182,6 +183,7 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
         const loaded = await PIXI.live2d.Live2DModel.from(modelUrl, { autoInteract: false });
         if (destroyed) { loaded.destroy(); destroyPixi(); return 'destroyed'; }
         model = loaded;
+        onModel?.(loaded);
         model.anchor.set(0.5, 0.5);
         pixiApp.stage.addChild(model);
         if (model.internalModel?.on) {

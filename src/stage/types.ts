@@ -121,6 +121,8 @@ export interface Live2DControllerOptions {
   frameCapPreference?: FrameCapPreference;
   win?: PixiWindow;
   doc?: Document;
+  /** The freshly loaded model, before its first frame. */
+  onModel?: (model: Live2DModelLike) => void;
   onStatusChange?: (status: StageStatus) => void;
 }
 

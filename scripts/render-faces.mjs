@@ -13,8 +13,12 @@ const H = 900;
 const W = H * 1.4; // Same frame as .cast in comic.css, so a still and the live canvas line up.
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const js = buildSync({ entryPoints: [path.join(ROOT, 'src/pwa/faces.ts')], bundle: true, format: 'esm', write: false }).outputFiles[0].text;
-const { CHAT_POSES } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+/** Optional names on the command line render just those faces. */
+const ONLY = process.argv.slice(2);
+const entry = `export * from './faces.ts'; export { createFacePainter } from './face-painter.ts';`;
+const js = buildSync({
+  stdin: { contents: entry, resolveDir: path.join(ROOT, 'src/pwa') }, bundle: true, format: 'iife', globalName: 'faces', write: false,
+}).outputFiles[0].text;
 
 const server = http.createServer((req, res) => {
   const file = path.join(ROOT, 'public', path.normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)));
@@ -26,23 +30,26 @@ try {
   const page = await browser.newPage({ viewport: { width: W, height: H } });
   await page.goto(`http://localhost:${server.address().port}/`);
   for (const f of ['live2dcubismcore.min.js', 'pixi.min.js', 'cubism4.min.js']) await page.addScriptTag({ url: `/vendor/${f}` });
+  await page.addScriptTag({ content: js });
   await page.evaluate(async ({ W, H }) => {
     const app = new PIXI.Application({ width: W, height: H, backgroundAlpha: 0, preserveDrawingBuffer: true, antialias: true });
     document.body.appendChild(app.view);
     const m = await PIXI.live2d.Live2DModel.from('/models/ug/ugofficial.model3.json', { autoInteract: false });
+    const painter = faces.createFacePainter(m, (canvas) => PIXI.Texture.from(canvas));
     m.anchor.set(0.5, 0.5);
     app.stage.addChild(m);
     m.scale.set((0.98 * H) / Math.max(m.internalModel.originalWidth, m.internalModel.originalHeight));
     m.x = W / 2; m.y = H / 2;
     window.pose = {};
     m.internalModel.on('beforeModelUpdate', () => {
-      const all = { ParamEyeLOpen: 1, ParamEyeROpen: 1, ...window.pose };
+      const { Drawn = 0, ...all } = { ParamEyeLOpen: 1, ParamEyeROpen: 1, ...window.pose };
+      painter.show(Drawn);
       for (const k in all) m.internalModel.coreModel.setParameterValueById(k, all[k]);
     });
     window.snap = () => { app.renderer.render(app.stage); return app.view.toDataURL('image/webp', 0.84); };
   }, { W, H });
   fs.mkdirSync(OUT, { recursive: true });
-  for (const [name, pose] of Object.entries(CHAT_POSES)) {
+  for (const [name, pose] of (await page.evaluate(() => Object.entries(faces.CHAT_POSES))).filter(([name]) => !ONLY.length || ONLY.includes(name))) {
     await page.evaluate((p) => { window.pose = p; }, pose);
     await page.waitForTimeout(1400); // let hair physics settle
     const url = await page.evaluate(() => window.snap());

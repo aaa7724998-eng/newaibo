@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { balloonColumns, buildPanels, fitsBalloon, narrate, splitReply } from '../src/pwa/comic.js';
 import { castFaces, CHAT_POSES, faceFor, FACES, ROOM_PROPS } from '../src/pwa/faces.js';
+import { DRAWN, drawingAt, drawn } from '../src/pwa/drawn-faces.js';
+import { backdropSvg, markSvg, voiceOf } from '../src/pwa/effects.js';
 import { hamsterMood, hamsterSvg } from '../src/pwa/hamster.js';
 import { ACTS, createPerformer, HABITS, pickHabit, readCurves, sampleCurve, type Act } from '../src/pwa/performer.js';
 import { pickLine, renderGamingRoomMarkup, ROOM_SPOTS, spotLines } from '../src/pwa/gaming-room.js';
@@ -85,7 +87,7 @@ describe('acting', () => {
     const cdi = JSON.parse(fs.readFileSync(new URL('../public/models/ug/UGOfficial.cdi3.json', import.meta.url), 'utf8'));
     const known = new Set(cdi.Parameters.map((p: { Id: string }) => p.Id));
     const poses = [...Object.values(CHAT_POSES), ...Object.values(ACTS).flatMap((a) => (a as Act).map((b) => b.pose))];
-    for (const pose of poses) for (const id of Object.keys(pose)) expect(known.has(id), id).toBe(true);
+    for (const pose of poses) for (const id of Object.keys(pose)) expect(id === DRAWN || known.has(id), id).toBe(true);
   });
 
   it('keeps big faces rare and avoids the same plain face twice', () => {
@@ -147,4 +149,24 @@ it('uses her whole range in an ordinary chat, and old panels keep their face as 
 it('gives the hamster a mood that fits what was typed', () => {
   expect([hamsterMood('哈哈 對啊'), hamsterMood('今天有點累'), hamsterMood('你吃了嗎'), hamsterMood('好')]).toEqual(['laugh', 'tired', 'ask', 'plain']);
   expect(hamsterSvg('shock')).not.toMatch(/undefined|https?:/);
+});
+
+it('gives every drawing a place on a face, and swaps it only behind closed eyes', () => {
+  for (const [name, pose] of Object.entries(CHAT_POSES) as [string, Record<string, number>][]) {
+    if (DRAWN in pose) expect(drawingAt(pose[DRAWN])?.frames.length, name).toBeGreaterThan(0);
+  }
+  const seen: { index: number; lid: number }[] = [];
+  const p = createPerformer({ write: () => {}, draw: (index, _clock, lid) => seen.push({ index, lid }), wake: () => {}, random: () => 0.5 });
+  p.tick(16);
+  p.hold('dizzy');
+  for (let i = 0; i < 30; i += 1) p.tick(16);
+  const swap = seen.findIndex((s) => s.index !== seen[0].index);
+  expect(seen[swap].index).toBe(drawn('dizzy'));
+  expect(seen[swap].lid).toBeLessThan(0.4);
+});
+
+it('lets the balloon tell the tone of voice', () => {
+  expect([voiceOf('真的假的？！', 'surprised'), voiceOf('這個偷偷跟你說', 'calm'), voiceOf('慘了', 'worried'), voiceOf('好啊', 'calm')])
+    .toEqual(['shout', 'whisper', 'shaky', 'plain']);
+  for (const face of FACES) expect(backdropSvg(face) + markSvg(face)).not.toMatch(/undefined|NaN|https?:/);
 });
