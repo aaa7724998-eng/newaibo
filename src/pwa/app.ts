@@ -142,10 +142,12 @@ function emptyComicText(): string {
     : '先點右上角「設定」，貼上你的 API Key，我們就能聊了。金鑰只會留在這台裝置。';
 }
 
+// Held by reference: before her first panel exists the canvas is briefly outside the document.
+const stage = $('stageHost');
+
 /** The live canvas follows her: newest panel in the chat, or her chair in the room. */
 function placeStage(): void {
   const slot = currentTab() === 'room' ? $('roomSlot') : comic.liveSlot();
-  const stage = $('stageHost');
   if (slot && stage.parentElement !== slot) {
     slot.insertBefore(stage, slot.querySelector('#particleLayer'));
     live2d.fit();
