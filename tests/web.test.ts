@@ -128,7 +128,7 @@ describe('web X-Ray server & SSE proactive push', () => {
         idleThresholdMs: 10 * 60_000,
         cooldownMs: 5 * 60_000,
         jitterMs: 0,
-        maxUnansweredStreak: 2,
+        maxUnansweredStreak: 2, unansweredWaitMs: [],
         quietHours: { startHour: 23, endHour: 8 },
       },
       curiositySource: {

@@ -175,10 +175,9 @@ export function loadSettings(storage: StorageLike): PwaSettings {
     typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim()
       ? parsed.baseUrl.trim().replace(/\/+$/, '')
       : defaults.baseUrl;
-  const model =
-    typeof parsed.model === 'string' && parsed.model.trim()
-      ? parsed.model.trim()
-      : defaults.model;
+  const savedModel = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+  // The former default was retired by Google on 2026-12-01.
+  const model = !savedModel || savedModel === 'gemini-2.5-flash' ? defaults.model : savedModel;
   const reasoningEffort =
     typeof parsed.reasoningEffort === 'string' && VALID_EFFORTS.has(parsed.reasoningEffort)
       ? (parsed.reasoningEffort as ReasoningEffort)

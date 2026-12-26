@@ -3,7 +3,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
-import { createCompanionEngine } from '../core/chat.js';
+import { createCompanionEngineWithOptions } from '../core/chat.js';
 import { loadLocalEnv, resolveChatConfig } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK, loadNotebookFile, saveNotebookFile } from '../core/notebook.js';
 import type { ChatTurn, CompanionEngineFactory, NotebookDiff, TurnTrace } from '../core/types.js';
@@ -147,7 +147,8 @@ function parseLastEventId(req: IncomingMessage, searchParams: URLSearchParams): 
 }
 
 export function createWebServer(opts: WebServerOptions = {}) {
-  const engineFactory = opts.engineFactory ?? createCompanionEngine;
+  const engineFactory = opts.engineFactory
+    ?? ((o) => createCompanionEngineWithOptions({ ...o, clock: () => Date.now() }));
   const notebookPath = opts.notebookPath ?? path.join(REPO_ROOT, 'data', 'notebook.md');
   const persistNotebook = opts.persistNotebook ?? true;
   const htmlPath = path.join(WEB_DIR, 'index.html');

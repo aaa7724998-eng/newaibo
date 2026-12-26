@@ -9,10 +9,14 @@ export function resolveDefaultTimeZone(): string {
 export const DEFAULT_PROACTIVE_CONFIG: ProactiveConfig = {
   enabled: true, tickIntervalMs: 60_000, idleThresholdMs: 45 * 60_000,
   cooldownMs: 30 * 60_000, silentCooldownMs: 10 * 60_000, jitterMs: 10 * 60_000,
-  maxUnansweredStreak: 1, allowSilence: true,
+  maxUnansweredStreak: 3, allowSilence: true, unansweredWaitMs: [0, 20 * 3_600_000, 72 * 3_600_000],
   quietHours: { enabled: true, startHour: 23, endHour: 8, timeZone: resolveDefaultTimeZone() },
   backoffBaseMs: 2_000, backoffMaxMs: 300_000, unfinishedWindowMs: 10 * 60_000,
 };
+
+/** Wait after the Nth unanswered message: she keeps reaching out, but ever more gently. */
+export const unansweredCooldownMs = (streak: number, config: ProactiveConfig): number =>
+  Math.max(config.cooldownMs, config.unansweredWaitMs[Math.min(streak, config.unansweredWaitMs.length - 1)] ?? 0);
 
 const OPEN_THREAD_RE = /([？?]|等等|等一下|晚點|等下|待會|回頭|明天|晚上|下次|再說|還沒想好|先忙|先去|想到再)/;
 export const normalizeHour = (h: number): number => ((Math.trunc(h) % 24) + 24) % 24;

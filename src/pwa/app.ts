@@ -1,4 +1,4 @@
-import { createCompanionEngine } from '../core/chat.js';
+import { createCompanionEngineWithOptions } from '../core/chat.js';
 import { callChatCompletion, DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
 import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
@@ -182,8 +182,10 @@ const ambientProactive = createAmbientProactiveBridge({
 ambientProactiveRef = ambientProactive;
 
 function createSession(initialNotebook: string): CompanionSession {
-  return createCompanionEngine({
+  return createCompanionEngineWithOptions({
     initialNotebook,
+    initialHistory: history,
+    clock: () => Date.now(),
     llmConfig: {
       apiKey: settings.apiKey,
       baseUrl: settings.baseUrl,
@@ -247,7 +249,7 @@ function renderHistory(showResumeDivider: boolean, typing = false): void {
   if (showResumeDivider && history.length > 0) {
     const divider = document.createElement('div');
     divider.className = 'resume-divider';
-    divider.textContent = '以上為先前本機紀錄 · Aibo 仍保有這份活筆記本印象';
+    divider.textContent = '以上是之前的對話 · Aibo 還記得，直接接著聊就好';
     messagesEl.appendChild(divider);
   }
 
@@ -456,6 +458,7 @@ async function drainPendingNativeProactive(): Promise<void> {
   let nextId = Math.max(0, ...history.map((t) => t.proactive?.eventId ?? 0));
   for (const item of pending) {
     nextId += 1;
+    session.noteAssistantTurn?.(item.content, item.createdAt);
     history.push({
       role: 'assistant',
       content: item.content,
@@ -471,6 +474,7 @@ async function drainPendingNativeProactive(): Promise<void> {
   }
   saveHistory(storage, history);
   const latest = pending[pending.length - 1];
+  proactive.noteBackgroundMessages(pending.length, Date.parse(latest.createdAt) || Date.now());
   renderHistory(false, false);
   updateLatestOverlay(latest.content, true, SOURCE_LABELS[latest.source] || '');
   triggerSpeechAffect(latest.content, true, latest.source);

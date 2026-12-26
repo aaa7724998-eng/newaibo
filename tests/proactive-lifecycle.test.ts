@@ -122,7 +122,7 @@ describe('Phase 1 E2E: Web SSE proactive lifecycle', () => {
         cooldownMs: 30 * 60_000,
         silentCooldownMs: 10 * 60_000,
         jitterMs: 0,
-        maxUnansweredStreak: 3,
+        maxUnansweredStreak: 3, unansweredWaitMs: [],
         quietHours: { enabled: true, startHour: 23, endHour: 8, timeZone: localTz },
       },
       engineFactory: ({ initialNotebook }) =>
@@ -239,7 +239,7 @@ describe('Phase 1 E2E: PWA Proactive Controller lifecycle', () => {
       getEpoch: () => 0,
       now: () => now,
       random: () => 0,
-      configOverrides: { idleThresholdMs: 45 * 60_000, cooldownMs: 30 * 60_000, jitterMs: 0, maxUnansweredStreak: 1 },
+      configOverrides: { idleThresholdMs: 45 * 60_000, cooldownMs: 30 * 60_000, jitterMs: 0, maxUnansweredStreak: 1, unansweredWaitMs: [] },
       onProactiveTurn: (ev) => {
         history.push(ev.turn);
         saveHistory(storage, history);
@@ -279,7 +279,7 @@ describe('Phase 1 E2E: PWA Proactive Controller lifecycle', () => {
       getEpoch: () => 0,
       now: () => now,
       random: () => 0,
-      configOverrides: { idleThresholdMs: 45 * 60_000, cooldownMs: 30 * 60_000, jitterMs: 0, maxUnansweredStreak: 1 },
+      configOverrides: { idleThresholdMs: 45 * 60_000, cooldownMs: 30 * 60_000, jitterMs: 0, maxUnansweredStreak: 1, unansweredWaitMs: [] },
       onProactiveTurn: (ev) => {
         history.push(ev.turn);
         saveHistory(storage, history);

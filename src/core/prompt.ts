@@ -9,16 +9,71 @@ export interface BuiltPrompt {
   messages: LlmMessage[];
 }
 
+export interface PromptExtras {
+  /** Epoch ms. When given, Aibo knows the current time and how long the silence lasted. */
+  now?: number;
+  /** Short lines Aibo always carries (lasting facts, today's care), already phrased for the prompt. */
+  context?: string;
+}
+
+const GAP_NOTE_MS = 6 * 3_600_000;
+const EXTRAS_MAX_CHARS = 260;
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+
+function periodOf(hour: number): string {
+  if (hour < 5) return '凌晨';
+  if (hour < 9) return '一大早';
+  if (hour < 12) return '上午';
+  if (hour < 14) return '中午';
+  if (hour < 18) return '下午';
+  return hour < 22 ? '晚上' : '深夜';
+}
+
+export function describeGap(ms: number): string {
+  if (!Number.isFinite(ms) || ms < GAP_NOTE_MS) return '';
+  const hours = Math.round(ms / 3_600_000);
+  return hours < 24 ? `約 ${hours} 小時` : `約 ${Math.round(hours / 24)} 天`;
+}
+
+/** e.g. 現在是 12/26 週六晚上 20:05，距離上次說話約 3 天。 */
+export function describeNow(now: number, turns: ChatTurn[]): string {
+  const d = new Date(now);
+  const clock = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const base = `現在是 ${d.getMonth() + 1}/${d.getDate()} 週${WEEKDAYS[d.getDay()]}${periodOf(d.getHours())} ${clock}`;
+  const last = turns[turns.length - 1];
+  const prev = last?.role === 'user' ? turns[turns.length - 2] : last;
+  const gap = prev ? describeGap(now - Date.parse(prev.timestamp)) : '';
+  return gap ? `${base}，距離上次說話${gap}。` : `${base}。`;
+}
+
+/** Shortens both notebook sections proportionally so neither subject disappears. */
+function fitNotebook(notebook: string, max: number): string {
+  if (notebook.length <= max) return notebook;
+  const cut = (text: string, limit: number): string => {
+    if (text.length <= limit) return text;
+    const sliced = text.slice(0, Math.max(0, limit));
+    const end = Math.max(sliced.lastIndexOf('\n'), sliced.lastIndexOf('。'));
+    return end > limit * 0.5 ? sliced.slice(0, end + 1) : sliced;
+  };
+  const split = notebook.indexOf('\n## ', 1);
+  if (split <= 0) return cut(notebook, max).trim();
+  const first = cut(notebook.slice(0, split), Math.floor((max * split) / notebook.length));
+  return `${first.trim()}\n${cut(notebook.slice(split + 1), max - first.length - 1).trim()}`;
+}
+
 /**
- * Pure Glass-Box prompt assembler: persona + living notebook + recent sliding window.
- * Enforces SYSTEM_PROMPT_MAX_CHARS strictly without hidden injections or sidecars.
+ * Pure Glass-Box prompt assembler: persona + (now + lasting context) + living notebook + window.
+ * Enforces SYSTEM_PROMPT_MAX_CHARS strictly; everything added is visible in X-Ray.
  */
 export function buildPrompt(
-  persona: string,
+  basePersona: string,
   notebook: string,
   recentTurns: ChatTurn[],
+  extras: PromptExtras = {},
 ): BuiltPrompt {
-  const cleanPersona = persona.trim();
+  const nowLine = extras.now === undefined ? '' : describeNow(extras.now, recentTurns);
+  const present = [nowLine, extras.context?.trim() ?? ''].filter(Boolean).join('\n').slice(0, EXTRAS_MAX_CHARS);
+  const cleanPersona = present ? `${basePersona.trim()}\n\n## 此刻\n${present}` : basePersona.trim();
   const cleanNotebook = notebook.trim();
   const header = '\n\n## 心裡的隨手筆記\n';
 
@@ -32,7 +87,7 @@ export function buildPrompt(
       SYSTEM_PROMPT_MAX_CHARS - cleanPersona.length - header.length,
     );
     if (allowedNotebookChars > 0) {
-      systemPrompt = `${cleanPersona}${header}${cleanNotebook.slice(0, allowedNotebookChars).trim()}`;
+      systemPrompt = `${cleanPersona}${header}${fitNotebook(cleanNotebook, allowedNotebookChars)}`;
     } else {
       systemPrompt = cleanPersona.slice(0, SYSTEM_PROMPT_MAX_CHARS).trim();
     }
@@ -41,7 +96,13 @@ export function buildPrompt(
   const windowTurns = recentTurns.slice(-SLIDING_WINDOW_MESSAGES);
   const messages: LlmMessage[] = [
     { role: 'system', content: systemPrompt },
-    ...windowTurns.map((t) => ({ role: t.role, content: t.content })),
+    ...windowTurns.map((t, i) => {
+      const prev = windowTurns[i - 1];
+      const gap = extras.now !== undefined && prev && t.role === 'user'
+        ? describeGap(Date.parse(t.timestamp) - Date.parse(prev.timestamp))
+        : '';
+      return { role: t.role, content: gap ? `（隔了${gap}）${t.content}` : t.content };
+    }),
   ];
 
   return {
@@ -79,8 +140,9 @@ export function buildIdlePrompt(
   notebook: string,
   recentTurns: ChatTurn[],
   opts: IdleTriggerOptions = {},
+  extras: PromptExtras = {},
 ): BuiltPrompt {
-  const base = buildPrompt(persona, notebook, recentTurns);
+  const base = buildPrompt(persona, notebook, recentTurns, extras);
   const durationLabel = formatIdleDuration(opts.idleMinutes);
   const hint = opts.hint?.trim() || '';
   const extraHint = hint ? `（補充線索：${hint}）` : '';

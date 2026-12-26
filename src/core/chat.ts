@@ -21,7 +21,15 @@ export interface EngineOptions {
   llmConfig?: Partial<LlmRoleConfig>;
   refineInterval?: number;
   caller?: LlmCaller;
+  /** Earlier conversation, so reopening the app continues instead of starting over. */
+  initialHistory?: ChatTurn[];
+  /** Real clock. Omitted by the blind eval so scenarios stay independent of wall time. */
+  clock?: () => number;
+  /** Lasting context for this turn (facts, care, diary), kept outside src/core. */
+  getContext?: (userMessage: string) => string;
 }
+
+const RESUME_REFINE_OVERLAP = 4;
 
 /**
  * Creates a Glass-Box companion session:
@@ -37,11 +45,19 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
 
   let notebook = sanitizeNotebook(opts.initialNotebook ?? DEFAULT_NOTEBOOK);
   let lastSeenNotebook = notebook;
-  const history: ChatTurn[] = [];
+  const history: ChatTurn[] = (opts.initialHistory ?? []).map(({ role, content, timestamp }) => ({
+    role, content, timestamp,
+  }));
   let turnIndex = 0;
   let turnsSinceRefine = 0;
-  let lastRefinedCount = 0;
+  let lastRefinedCount = Math.max(0, history.length - RESUME_REFINE_OVERLAP);
   let pendingRefine: Promise<NotebookDiff> | null = null;
+
+  const nowIso = () => new Date(opts.clock?.() ?? Date.now()).toISOString();
+  const extras = (userMessage = '') => ({
+    now: opts.clock?.(),
+    context: opts.getContext?.(userMessage),
+  });
 
   function startRefine(reason: string): Promise<NotebookDiff> {
     if (pendingRefine) return pendingRefine;
@@ -85,7 +101,7 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
     history.push({
       role: 'assistant',
       content: replyText,
-      timestamp: new Date().toISOString(),
+      timestamp: nowIso(),
     });
 
     const notebookAfter = notebook;
@@ -132,25 +148,39 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
       const userTurn: ChatTurn = {
         role: 'user',
         content: cleanedUser,
-        timestamp: new Date().toISOString(),
+        timestamp: nowIso(),
       };
       history.push(userTurn);
       turnIndex += 1;
       turnsSinceRefine += 1;
 
       const notebookBefore = lastSeenNotebook;
-      const built = buildPrompt(persona, notebook, history);
-      return executeTurn(built, notebookBefore);
+      try {
+        const built = buildPrompt(persona, notebook, history, extras(cleanedUser));
+        return await executeTurn(built, notebookBefore);
+      } catch (err) {
+        // The message never got an answer: forget it so resending does not say it twice.
+        const idx = history.lastIndexOf(userTurn);
+        if (idx >= 0) history.splice(idx, 1);
+        turnIndex -= 1;
+        turnsSinceRefine = Math.max(0, turnsSinceRefine - 1);
+        throw err;
+      }
     },
 
-    async initiateFromIdle(opts: IdleTriggerOptions = {}): Promise<ReplyResult> {
+    noteAssistantTurn(content: string, timestamp: string): void {
+      const clean = content.trim();
+      if (clean) history.push({ role: 'assistant', content: clean, timestamp });
+    },
+
+    async initiateFromIdle(idleOpts: IdleTriggerOptions = {}): Promise<ReplyResult> {
       const notebookBefore = lastSeenNotebook;
-      const built = buildIdlePrompt(persona, notebook, history, opts);
+      const built = buildIdlePrompt(persona, notebook, history, idleOpts, extras(idleOpts.hint));
       const started = Date.now();
       const replyText = await caller(llmConfig, built.messages);
       const latencyMs = Date.now() - started;
 
-      if (opts.allowSilence && isSilentReply(replyText)) {
+      if (idleOpts.allowSilence && isSilentReply(replyText)) {
         const trace: TurnTrace = {
           turnIndex,
           systemPrompt: built.systemPrompt,

@@ -45,7 +45,7 @@ export function resolveRoleConfig(role: EvalRole): LlmRoleConfig {
     process.env.OPENAI_BASE_URL ||
     DEFAULT_GEMINI_OPENAI_BASE_URL
   ).replace(/\/+$/, '');
-  const defaultModel = role === 'judge' ? 'gemini-3-flash-preview' : 'gemini-2.5-flash';
+  const defaultModel = role === 'judge' ? 'gemini-3-flash-preview' : 'gemini-3.5-flash-lite';
   const model = process.env[`${prefix}_MODEL`] || defaultModel;
   const defaultEffort = role === 'judge' ? 'low' : 'none';
   const rawEffort = process.env[`${prefix}_REASONING_EFFORT`] || defaultEffort;

@@ -62,6 +62,8 @@ export interface IdleTriggerOptions {
 export interface CompanionSession {
   reply(userMessage: string): Promise<ReplyResult>;
   initiateFromIdle?(opts?: IdleTriggerOptions): Promise<ReplyResult>;
+  /** Records something Aibo already said elsewhere (e.g. a background push) so she remembers it. */
+  noteAssistantTurn?(content: string, timestamp: string): void;
   getNotebook(): string;
   flushNotebook(): Promise<NotebookDiff>;
 }

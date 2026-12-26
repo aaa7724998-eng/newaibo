@@ -5,7 +5,7 @@ export interface QuietHoursConfig { enabled?: boolean; startHour: number; endHou
 export interface ProactiveConfig {
   enabled: boolean; tickIntervalMs: number; idleThresholdMs: number;
   cooldownMs: number; silentCooldownMs: number; jitterMs: number;
-  maxUnansweredStreak: number; allowSilence: boolean; quietHours: QuietHoursConfig;
+  maxUnansweredStreak: number; unansweredWaitMs: number[]; allowSilence: boolean; quietHours: QuietHoursConfig;
   backoffBaseMs: number; backoffMaxMs: number; unfinishedWindowMs: number;
 }
 

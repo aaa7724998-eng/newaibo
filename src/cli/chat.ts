@@ -2,7 +2,7 @@
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import { createCompanionEngine } from '../core/chat.js';
+import { createCompanionEngineWithOptions } from '../core/chat.js';
 import { loadLocalEnv, resolveChatConfig } from '../core/llm.js';
 import { loadNotebookFile, saveNotebookFile } from '../core/notebook.js';
 import type { TurnTrace } from '../core/types.js';
@@ -33,7 +33,11 @@ async function main(): Promise<void> {
   loadLocalEnv(REPO_ROOT);
   const config = resolveChatConfig();
   const initialNotebook = loadNotebookFile(NOTEBOOK_PATH);
-  const session = createCompanionEngine({ initialNotebook, llmConfig: config });
+  const session = createCompanionEngineWithOptions({
+    initialNotebook,
+    llmConfig: config,
+    clock: () => Date.now(),
+  });
 
   const rl = readline.createInterface({ input, output });
   let lastTrace: TurnTrace | null = null;

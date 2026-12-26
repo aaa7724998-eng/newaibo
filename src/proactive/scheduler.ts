@@ -1,5 +1,5 @@
 import type { ChatTurn, CompanionSession } from '../core/types.js';
-import { computeNextCooldownAt, computeNextTriggerEstimateAt, DEFAULT_PROACTIVE_CONFIG, evaluateProactiveGate, normalizeHour, resolveDefaultTimeZone } from './gate.js';
+import { unansweredCooldownMs, computeNextCooldownAt, computeNextTriggerEstimateAt, DEFAULT_PROACTIVE_CONFIG, evaluateProactiveGate, normalizeHour, resolveDefaultTimeZone } from './gate.js';
 import type {
   CuriositySource, GateSkipReason, IncidentRecord, IncidentRecorder,
   ProactiveConfig, ProactiveConfigPatch, ProactivePersistedRuntime,
@@ -34,7 +34,7 @@ export interface ProactiveSchedulerOptions {
 
 export interface ProactiveScheduler {
   start(): void; stop(): void; tickOnce(): Promise<TickOutcome>;
-  notifyUserActivity(at?: number): void; reset(at?: number): void;
+  notifyUserActivity(at?: number): void; noteBackgroundMessages(count: number, at: number): void; reset(at?: number): void;
   updateConfig(patch: ProactiveConfigPatch): ProactiveStateSnapshot;
   getStatus(): ProactiveStateSnapshot;
 }
@@ -84,6 +84,11 @@ export function createProactiveScheduler(opts: ProactiveSchedulerOptions): Proac
   }
   const emitStatus = () => { opts.onStatusChange?.(getStatus()); };
 
+  function recordSent(count: number, at: number): void {
+    unansweredStreak += count; lastActivityAt = Math.max(lastActivityAt, at);
+    nextAllowedAt = computeNextCooldownAt(at, unansweredCooldownMs(unansweredStreak, config), config.jitterMs, randomFn);
+  }
+
   function scheduleNext(delayMs: number): void {
     clearTimer();
     if (!running || !config.enabled) return;
@@ -124,9 +129,8 @@ export function createProactiveScheduler(opts: ProactiveSchedulerOptions): Proac
         lastSilentAt = createdAt; lastTrigger = { source: decision.source, reason: decision.reason, at: createdAt, silent: true };
         return { status: 'silent', source: decision.source, reason: decision.reason };
       }
-      nextAllowedAt = computeNextCooldownAt(finishedAt, config.cooldownMs, config.jitterMs, randomFn);
       if (decision.curiosityId) curiosity.markConsumed?.(decision.curiosityId, finishedAt);
-      unansweredStreak += 1; lastActivityAt = finishedAt;
+      recordSent(1, finishedAt);
       lastTrigger = { source: decision.source, reason: decision.reason, at: createdAt, silent: false };
       const event = opts.onProactiveMessage({
         turn: { role: 'assistant', content: res.reply, timestamp: createdAt, proactive: { eventId: 0, source: decision.source, reason: decision.reason, idleMinutes: decision.idleMinutes, curiosityId: decision.curiosityId, createdAt } },
@@ -146,7 +150,11 @@ export function createProactiveScheduler(opts: ProactiveSchedulerOptions): Proac
     start() { if (!running && config.enabled) { running = true; scheduleNext(config.tickIntervalMs); emitStatus(); } },
     stop() { running = false; clearTimer(); emitStatus(); },
     tickOnce,
-    notifyUserActivity(at = nowFn()) { unansweredStreak = 0; lastActivityAt = at; emitStatus(); },
+    notifyUserActivity(at = nowFn()) {
+      if (unansweredStreak > 0) nextAllowedAt = Math.min(nextAllowedAt, at + config.cooldownMs);
+      unansweredStreak = 0; lastActivityAt = at; emitStatus();
+    },
+    noteBackgroundMessages(count, at) { if (count > 0) { recordSent(count, at); emitStatus(); } },
     reset(at = nowFn()) {
       unansweredStreak = 0; lastActivityAt = at; nextAllowedAt = 0; lastTickAt = null;
       lastSkipReason = null; lastSkipDetail = null; lastSilentAt = null; lastTrigger = null;

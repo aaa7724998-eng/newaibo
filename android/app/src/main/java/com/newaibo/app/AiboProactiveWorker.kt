@@ -34,7 +34,7 @@ class AiboProactiveWorker(
         const val WORK_NAME_PERIODIC = "newaibo_proactive_periodic"
         const val MAX_PENDING_MESSAGES = 10
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
-        const val DEFAULT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
     }
 
     override suspend fun doWork(): Result {

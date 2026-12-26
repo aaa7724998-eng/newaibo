@@ -5,7 +5,7 @@ import type { LlmMessage, LlmRoleConfig } from './types.js';
 export type LlmCaller = (config: LlmRoleConfig, messages: LlmMessage[]) => Promise<string>;
 
 export const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
-export const DEFAULT_CHAT_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_CHAT_MODEL = 'gemini-3.5-flash-lite';
 
 export function loadLocalEnv(cwd = process.cwd()): void {
   const envPath = path.join(cwd, '.env');
@@ -85,6 +85,7 @@ export async function callChatCompletion(
   const maxRetries = opts.maxRetries ?? 5;
   const url = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
 
+  let reasoningEffort = config.reasoningEffort;
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     const controller = new AbortController();
@@ -95,8 +96,8 @@ export async function callChatCompletion(
         messages,
         temperature: config.temperature ?? 0.8,
       };
-      if (config.reasoningEffort) {
-        payload.reasoning_effort = config.reasoningEffort;
+      if (reasoningEffort) {
+        payload.reasoning_effort = reasoningEffort;
       }
       const res = await fetch(url, {
         method: 'POST',
@@ -116,7 +117,15 @@ export async function callChatCompletion(
           await new Promise((r) => setTimeout(r, backoff));
           continue;
         }
-        throw new Error(`LLM request failed (${res.status}): ${body.slice(0, 300)}`);
+        if (res.status === 400 && reasoningEffort && /reasoning|thinking/i.test(body)) {
+          // Some models reject this setting; ask again without it.
+          reasoningEffort = undefined;
+          attempt -= 1;
+          continue;
+        }
+        const failure = new Error(`LLM request failed (${res.status}): ${body.slice(0, 300)}`);
+        if (!retryable) throw Object.assign(failure, { permanent: true });
+        throw failure;
       }
       const data = (await res.json()) as OpenAiChatResponse;
       const content = data.choices?.[0]?.message?.content;
@@ -126,6 +135,7 @@ export async function callChatCompletion(
       return content.trim();
     } catch (err) {
       lastError = err;
+      if ((err as { permanent?: boolean })?.permanent) throw err;
       if (attempt < maxRetries) {
         const backoff = Math.min(2000 * 2 ** attempt, 30_000);
         await new Promise((r) => setTimeout(r, backoff));

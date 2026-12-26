@@ -50,7 +50,7 @@ describe('proactive Layer-1 hard gate (0 Token)', () => {
   });
 
   it('enforces maxUnansweredStreak and cooldown + jitter', () => {
-    const streak = evaluateProactiveGate({ ...baseInput(), unansweredStreak: 1 });
+    const streak = evaluateProactiveGate({ ...baseInput(), unansweredStreak: 3 });
     expect(streak).toMatchObject({ allowed: false, skipReason: 'unanswered-streak' });
 
     const streak2 = evaluateProactiveGate({

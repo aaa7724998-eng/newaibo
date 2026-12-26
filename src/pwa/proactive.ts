@@ -82,6 +82,7 @@ export interface PwaProactiveController {
   pushSensoryThought(text: string, topicTag: string, ttlMs?: number): boolean;
   getCuriosityStatus(): CuriosityStatusSnapshot | null;
   notifyUserActivity(at?: number): void;
+  noteBackgroundMessages(count: number, at: number): void;
   reset(at?: number): void;
   updateConfig(patch: ProactiveConfigPatch): ProactiveStateSnapshot;
   getStatus(): ProactiveStateSnapshot;
@@ -208,6 +209,7 @@ export function createPwaProactiveController(
     },
     getCuriosityStatus: () => (curiosityManager ? curiosityManager.getStatus(nowFn()) : null),
     notifyUserActivity: (at) => scheduler.notifyUserActivity(at),
+    noteBackgroundMessages: (count, at) => scheduler.noteBackgroundMessages(count, at),
     reset: (at) => {
       lastProactive = null;
       scheduler.reset(at);
