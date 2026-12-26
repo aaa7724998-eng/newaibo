@@ -40,6 +40,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(AiboProactivePlugin::class.java)
         registerPlugin(AiboAmbientPlugin::class.java)
         registerPlugin(AiboHealthPlugin::class.java)
+        registerPlugin(AiboBackupPlugin::class.java)
         super.onCreate(savedInstanceState)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)

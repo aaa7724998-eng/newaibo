@@ -2,8 +2,9 @@ import { createCompanionEngineWithOptions } from '../core/chat.js';
 import { callChatCompletion, DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
 import { DEFAULT_PERSONA } from '../core/persona.js';
+import { hasMemories, shouldRestore } from '../life/backup.js';
 import { buildLifeContext } from '../life/context.js';
-import { addDiaryEntry, freshThought, loadDiary, missingDiaryDates, saveDiary, writeDiaryEntry } from '../life/diary.js';
+import { addDiaryEntry, dateKey, freshThought, loadDiary, missingDiaryDates, saveDiary, writeDiaryEntry } from '../life/diary.js';
 import {
   applyEditedFacts, describeSpecialDays, findBirthday, formatFact, loadFacts, mergeFacts, parseFactLine, saveFacts, selectFacts,
 } from '../life/facts.js';
@@ -97,6 +98,8 @@ let facts = loadFacts(storage);
 let diary = loadDiary(storage);
 let diaryBusy = false;
 let factsShown = facts;
+let lastBackup = '';
+let backupTimer: number | null = null;
 let lastTrace: TurnTrace | null = loadLastTrace(storage);
 let lastDiff: NotebookDiff | null = loadLastDiff(storage);
 let session: CompanionSession = createSession(loadNotebook(storage));
@@ -207,6 +210,7 @@ function createSession(initialNotebook: string): CompanionSession {
         const learned = lines.flatMap((l) => parseFactLine(l, 'learned', Date.now()) ?? []);
         facts = mergeFacts(facts, learned);
         saveFacts(storage, facts);
+        scheduleBackup();
         renderLife();
       },
     },
@@ -611,6 +615,7 @@ async function handleSend(): Promise<void> {
     triggerSpeechAffect(result.reply, false);
     live2d.notifyActivity();
     void syncNativeProactive();
+    scheduleBackup();
     renderXray();
   } catch (err) {
     history.pop();
@@ -653,8 +658,36 @@ async function handleFlush(silent = false): Promise<void> {
   }
 }
 
-function handleExport(): void {
-  const json = exportBackupJson({ notebook: session.getNotebook(), history, facts, diary });
+const memories = () => ({ notebook: session.getNotebook(), history, facts, diary });
+
+/** Saves her memories by itself whenever they changed; the web version still exports by hand. */
+async function autoBackup(): Promise<void> {
+  if (backupTimer !== null) window.clearTimeout(backupTimer);
+  backupTimer = null;
+  const current = memories();
+  const date = dateKey(Date.now());
+  const fingerprint = date + JSON.stringify(current);
+  if (!native.isNative || !hasMemories(current) || fingerprint === lastBackup) return;
+  const res = await native.saveBackup(exportBackupJson(current), date);
+  if (res.privateSaved && res.location) lastBackup = fingerprint;
+  const time = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+  $('backupStatus').textContent = res.location
+    ? `記憶已自動備份（${time}）：手機的 ${res.location}`
+    : '自動備份沒有成功寫進手機的「文件」資料夾，下次會再試。';
+}
+
+function scheduleBackup(): void {
+  if (backupTimer !== null) window.clearTimeout(backupTimer);
+  backupTimer = window.setTimeout(() => void autoBackup(), 4000);
+}
+
+async function handleExport(): Promise<void> {
+  const json = exportBackupJson(memories());
+  if (native.isNative) {
+    const { location } = await native.saveBackup(json, dateKey(Date.now()));
+    showToast(location ? `已存到手機的 ${location}` : '備份沒有存成功，請再試一次', !location);
+    return;
+  }
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -666,23 +699,28 @@ function handleExport(): void {
   showToast('已匯出備份（不含 API Key）');
 }
 
+function applyBackup(raw: string): ReturnType<typeof parseBackupJson> {
+  const parsed = parseBackupJson(raw);
+  history = parsed.history;
+  if (parsed.facts) saveFacts(storage, (facts = parsed.facts));
+  if (parsed.diary) saveDiary(storage, (diary = parsed.diary));
+  renderLife();
+  session = createSession(parsed.notebook);
+  lastTrace = null;
+  lastDiff = null;
+  saveNotebook(storage, parsed.notebook);
+  saveHistory(storage, history);
+  saveLastTrace(storage, null);
+  saveLastDiff(storage, null);
+  renderHistory(history.length > 0, false);
+  renderXray();
+  return parsed;
+}
+
 async function handleImport(file: File): Promise<void> {
   try {
-    const raw = await file.text();
-    const parsed = parseBackupJson(raw);
-    history = parsed.history;
-    if (parsed.facts) saveFacts(storage, (facts = parsed.facts));
-    if (parsed.diary) saveDiary(storage, (diary = parsed.diary));
-    renderLife();
-    session = createSession(parsed.notebook);
-    lastTrace = null;
-    lastDiff = null;
-    saveNotebook(storage, parsed.notebook);
-    saveHistory(storage, history);
-    saveLastTrace(storage, null);
-    saveLastDiff(storage, null);
-    renderHistory(history.length > 0, false);
-    renderXray();
+    const parsed = applyBackup(await file.text());
+    scheduleBackup();
     showToast(`已匯入筆記本（${parsed.notebook.length} 字）與 ${history.length} 則訊息`);
   } catch (err) {
     showToast(`匯入失敗：${err instanceof Error ? err.message : String(err)}`, true);
@@ -723,6 +761,7 @@ async function catchUpDiary(): Promise<void> {
       });
       diary = addDiaryEntry(diary, entry);
       saveDiary(storage, diary);
+      scheduleBackup();
       renderLife();
     }
   } catch {
@@ -761,6 +800,7 @@ function saveEditedFacts(): void {
   facts = mergeFacts(result.facts, facts.filter((f) => !factsShown.includes(f)));
   factsShown = facts;
   saveFacts(storage, facts);
+  scheduleBackup();
   offerReasonsToTalk();
   $('factsResult').textContent = '她記住了。';
 }
@@ -1160,6 +1200,7 @@ native.onAppStateChange((isActive) => {
   if (!isActive) {
     live2d.pause();
     void syncNativeProactive();
+    void autoBackup();
     if (history.length > 0 && settings.apiKey) void handleFlush(true);
   } else {
     room.refresh();
@@ -1180,6 +1221,17 @@ async function bootstrapNativeState(): Promise<void> {
   if (!native.isNative) return;
   await native.applyInitialInsets();
   await native.setHapticsEnabled(devicePrefs.hapticsEnabled);
+  if (shouldRestore(storage, memories())) {
+    const saved = await native.loadBackup();
+    try {
+      if (saved) {
+        applyBackup(saved);
+        showToast('她的記憶已從備份找回來了');
+      }
+    } catch {
+      showToast('找到備份但讀不出來，請用「匯入備份」選擇手機文件裡的檔案', true);
+    }
+  }
   const legacyWebKey = settings.apiKey.trim();
   const loaded = await native.loadApiKey(legacyWebKey);
   if (loaded.apiKey) {
@@ -1198,6 +1250,7 @@ async function bootstrapNativeState(): Promise<void> {
   await ambientProactive.refreshAndEvaluate();
   await syncNativeProactive();
   void catchUpDiary();
+  void autoBackup();
   await refreshKeepAliveCard();
   await refreshAmbientCard();
 }

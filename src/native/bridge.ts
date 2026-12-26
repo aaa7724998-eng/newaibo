@@ -75,11 +75,24 @@ export interface AiboProactiveNativePlugin {
   getBackgroundStatus(): Promise<{ enabled: boolean; lastRunAt: number; lastSkipReason: string; pendingCount: number }>;
 }
 
+export interface BackupResult {
+  /** Private copy written: used to restore after reinstalling, and by Android's encrypted backup. */
+  privateSaved: boolean;
+  /** Visible copy, e.g. Documents/Aibo/aibo-backup-2026-12-26.json; empty when it could not be written. */
+  location: string;
+}
+
+export interface AiboBackupNativePlugin {
+  save(opts: { json: string; date: string }): Promise<BackupResult>;
+  load(): Promise<{ json: string }>;
+}
+
 export interface NativeBridgeDeps {
   isNativePlatform?: () => boolean;
   getPlatform?: () => string;
   devicePlugin?: AiboDeviceNativePlugin;
   proactivePlugin?: AiboProactiveNativePlugin;
+  backupPlugin?: AiboBackupNativePlugin;
   rootStyle?: { setProperty: (name: string, value: string) => void } | null;
 }
 
@@ -99,6 +112,8 @@ export interface NativeBridge {
   syncBackgroundProactive(payload: BackgroundSyncPayload): Promise<boolean>;
   consumePendingProactiveMessages(): Promise<PendingProactiveMessage[]>;
   triggerTestBackgroundPush(): Promise<boolean>;
+  saveBackup(json: string, date: string): Promise<BackupResult>;
+  loadBackup(): Promise<string>;
   applyInitialInsets(): Promise<WindowInsets | null>;
   onAppStateChange(cb: (isActive: boolean) => void): () => void;
 }
@@ -119,6 +134,8 @@ let cachedProactive: AiboProactiveNativePlugin | null = null;
 
 const getDevice = () => (cachedDevice ??= registerPlugin<AiboDeviceNativePlugin>('AiboDevice'));
 const getProactive = () => (cachedProactive ??= registerPlugin<AiboProactiveNativePlugin>('AiboProactive'));
+let cachedBackup: AiboBackupNativePlugin | null = null;
+const getBackup = () => (cachedBackup ??= registerPlugin<AiboBackupNativePlugin>('AiboBackup'));
 const normalizeSource = (raw: unknown): PendingProactiveMessage['source'] =>
   raw === 'curiosity' || raw === 'unfinished' ? raw : 'idle';
 
@@ -142,6 +159,7 @@ export function createNativeBridge(deps: NativeBridgeDeps = {}): NativeBridge {
   const platform = isNative ? 'android' : detectedPlatform;
   const device = isNative ? (deps.devicePlugin ?? getDevice()) : null;
   const proactive = isNative ? (deps.proactivePlugin ?? getProactive()) : null;
+  const backup = isNative ? (deps.backupPlugin ?? getBackup()) : null;
   const rootStyle = () =>
     deps.rootStyle !== undefined ? deps.rootStyle : (typeof document !== 'undefined' ? document.documentElement?.style ?? null : null);
 
@@ -188,6 +206,15 @@ export function createNativeBridge(deps: NativeBridgeDeps = {}): NativeBridge {
     },
     triggerTestBackgroundPush: async () =>
       proactive ? safeRun(async () => Boolean((await proactive.triggerTestNotification()).enqueued), false) : false,
+    saveBackup: async (json, date) => {
+      const failed = { privateSaved: false, location: '' };
+      if (!backup) return failed;
+      return safeRun(async () => {
+        const res = await backup.save({ json, date });
+        return { privateSaved: Boolean(res.privateSaved), location: res.location || '' };
+      }, failed);
+    },
+    loadBackup: async () => (backup ? safeRun(async () => (await backup.load()).json || '', '') : ''),
     applyInitialInsets: async () => {
       if (!device) return null;
       return safeRun(async () => {
