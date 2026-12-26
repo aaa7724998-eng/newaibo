@@ -6,11 +6,14 @@ const SHELL_ASSETS = [
   './manifest.webmanifest',
   './icon.svg',
   './stage/cozy-room.css',
+  './comic.css',
+  './fonts/marker-gothic.css',
+  './faces/calm.webp',
   './models/ug/icon.png',
 ];
 
 function isHeavyStaticAsset(pathname) {
-  return pathname.includes('/vendor/') || pathname.includes('/models/');
+  return ['/vendor/', '/models/', '/faces/', '/fonts/files/'].some((dir) => pathname.includes(dir));
 }
 
 self.addEventListener('install', (event) => {

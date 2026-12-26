@@ -8,6 +8,8 @@ import esbuild from 'esbuild';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PWA_SRC_DIR = path.join(REPO_ROOT, 'src', 'pwa');
 const PUBLIC_DIR = path.join(REPO_ROOT, 'public');
+// Self-hosted handwriting font (OFL-1.1), split by unicode-range so phones only fetch what they show.
+const FONT_DIR = path.join(REPO_ROOT, 'node_modules', '@fontsource', 'lxgw-marker-gothic');
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'dist-pages');
 const STATIC_ASSETS = ['index.html', 'manifest.webmanifest', 'sw.js', 'icon.svg'];
 const PUBLIC_ASSET_DIRS = ['vendor', 'models/ug'];
@@ -100,6 +102,14 @@ export async function buildPages(outDir = DEFAULT_OUT_DIR) {
     fs.mkdirSync(path.join(outDir, 'stage'), { recursive: true });
     fs.copyFileSync(roomCssSrc, path.join(outDir, 'stage', 'cozy-room.css'));
     assetFiles.push('stage/cozy-room.css');
+  }
+  fs.copyFileSync(path.join(PWA_SRC_DIR, 'comic.css'), path.join(outDir, 'comic.css'));
+  assetFiles.push('comic.css');
+  copyDirRecursive(path.join(PWA_SRC_DIR, 'faces'), path.join(outDir, 'faces'), 'faces', assetFiles);
+  copyDirRecursive(path.join(FONT_DIR, 'files'), path.join(outDir, 'fonts', 'files'), 'fonts/files', assetFiles);
+  for (const [from, to] of [['index.css', 'marker-gothic.css'], ['LICENSE', 'LICENSE']]) {
+    fs.copyFileSync(path.join(FONT_DIR, from), path.join(outDir, 'fonts', to));
+    assetFiles.push(`fonts/${to}`);
   }
   assetFiles.sort();
 

@@ -129,6 +129,7 @@ export interface CozyRoomControllerOptions {
   checkIntervalMs?: number;
   initialOverride?: RoomAtmosphere | null;
   onAtmosphereChange?: (atmosphere: RoomAtmosphere) => void;
+  renderMarkup?: (atmosphere: RoomAtmosphere, paused: boolean) => string;
 }
 
 export interface CozyRoomController {
@@ -146,6 +147,7 @@ export function createCozyRoomController(options: CozyRoomControllerOptions): Co
     now = () => new Date(),
     checkIntervalMs = 60_000,
     onAtmosphereChange,
+    renderMarkup = renderCozyRoomMarkup,
   } = options;
   const doc = options.doc ?? document;
 
@@ -167,7 +169,7 @@ export function createCozyRoomController(options: CozyRoomControllerOptions): Co
   };
 
   const render = () => {
-    host.innerHTML = renderCozyRoomMarkup(current, paused);
+    host.innerHTML = renderMarkup(current, paused);
     applyBodyAtmosphere();
   };
 
