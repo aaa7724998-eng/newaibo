@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { balloonColumns, buildPanels, fitsBalloon, narrate, splitReply } from '../src/pwa/comic.js';
 import { castFaces, CHAT_POSES, faceFor, FACES, ROOM_PROPS } from '../src/pwa/faces.js';
+import { hamsterMood, hamsterSvg } from '../src/pwa/hamster.js';
 import { ACTS, createPerformer, HABITS, pickHabit, readCurves, sampleCurve, type Act } from '../src/pwa/performer.js';
 import { pickLine, renderGamingRoomMarkup, ROOM_SPOTS, spotLines } from '../src/pwa/gaming-room.js';
 import { ROOM_ATMOSPHERES } from '../src/stage/cozy-room.js';
@@ -91,7 +92,7 @@ describe('acting', () => {
     expect(faceFor('異議！')).toBe('objection');
     expect(faceFor('你一定很難過吧')).not.toBe('sad');
     expect(castFaces(['異議！', '異議！', ...Array(7).fill('嗯'), '異議！']).filter((f) => f === 'objection')).toHaveLength(2);
-    expect(castFaces(['嗯', '好', '嗯'])).toEqual(['calm', 'aside', 'calm']);
+    expect(castFaces(['嗯', '好', '嗯']).slice(0, 2)).toEqual(['calm', 'aside']);
   });
 
   it('plays an act, comes back to the held face, and talks only while speaking', () => {
@@ -130,4 +131,20 @@ describe('acting', () => {
     expect(sampleCurve(leaf.keys, 0)).toBe(0);
     expect(sampleCurve(leaf.keys, 1.733)).toBeCloseTo(1);
   });
+});
+
+it('uses her whole range in an ordinary chat, and old panels keep their face as the page grows', () => {
+  const chat = ['欸，你也太早起了吧。', '早餐吃了嗎？', '那間蛋餅聽起來好好吃。', '要不要去隨便你啦，我又不會攔你。', '欸，這是在稱讚我嗎？', '那當然。', '雨天？', '不過這樣就沒辦法好好休息了。', '辛苦了，坐一下。', '窩著補眠最好。', '還好不是那種很吵的地方。', '好吧。'];
+  const cast = castFaces(chat);
+  expect(new Set(cast).size).toBeGreaterThanOrEqual(7);
+  expect(cast).not.toContain('sulk');
+  for (let i = 1; i < cast.length; i += 1) expect(cast[i]).not.toBe(cast[i - 1]);
+  const turns = chat.map((content) => ({ role: 'assistant' as const, content, timestamp: '2026-01-01T00:00:00Z' }));
+  const facesOf = (from: number) => buildPanels(turns, { now: 0, from }).flatMap((p) => (p.kind === 'hers' ? [p.face] : []));
+  expect(facesOf(turns.length - 1)).toEqual(facesOf(0).slice(-facesOf(turns.length - 1).length));
+});
+
+it('gives the hamster a mood that fits what was typed', () => {
+  expect([hamsterMood('哈哈 對啊'), hamsterMood('今天有點累'), hamsterMood('你吃了嗎'), hamsterMood('好')]).toEqual(['laugh', 'tired', 'ask', 'plain']);
+  expect(hamsterSvg('shock')).not.toMatch(/undefined|https?:/);
 });

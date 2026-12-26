@@ -119,10 +119,12 @@ body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
   position: relative; margin: 0; min-height: 112px; padding: calc(var(--up) / 2 + 22px) 24px calc(var(--down) / 2 + 22px);
   display: flex; align-items: center; color: #fff; font-size: 21px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.has-pal .said { min-height: 136px; padding-left: 172px; }
+.has-pal .said { min-height: 148px; padding-left: 172px; }
 .pal { position: absolute; overflow: hidden; }
 .strip > .pal::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 146px; background: var(--paper); }
-.pal .cast { --s: 1040px; left: -905px; top: -494px; clip-path: inset(0 calc(100% - 1051px) 0 0); }
+.hamster { position: absolute; left: 4px; bottom: calc(var(--down) * .5 - 24px); width: 122px; height: 124px; overflow: visible; }
+.hamster-shake { animation: shake .5s steps(2, end) infinite; }
+@keyframes shake { from { transform: translateX(-5px); } to { transform: translateX(5px); } }
 .gutter { position: absolute; inset: 0 auto 0 0; width: 170px; background: var(--line); clip-path: polygon(142px 0, 162px 0, 150px 100%, 130px 100%); }
 .gutter::after { content: ''; position: absolute; inset: 0; background: var(--page); clip-path: polygon(146px 0, 158px 0, 146px 100%, 134px 100%); }
 .dots { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; font-size: 28px; letter-spacing: 6px; color: var(--ink); }
@@ -191,5 +193,5 @@ body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
 .comic-app .diary-entry h3, .comic-app .diary-entry small { font-size: 13px; font-weight: 400; }
 
 @media (prefers-reduced-motion: reduce) {
-  .strip.is-new, .said-char, .gr-hop, .bubble.typing span { animation: none; }
+  .strip.is-new, .said-char, .hamster-shake, .gr-hop, .bubble.typing span { animation: none; }
 }

@@ -1,10 +1,13 @@
 import { castFaces, type Face } from './faces.js';
+import { hamsterMood, hamsterSvg } from './hamster.js';
 import type { PwaChatTurn } from './storage.js';
 
 /** Turns the conversation into manga panels. Words are never dropped, only laid out. */
 
 const BALLOON_MAX_CHARS = 18;
 const MAX_PANELS_PER_REPLY = 3;
+/** Beyond this her listener gets the whole strip for words. */
+const HAMSTER_MAX_CHARS = 26;
 const COLUMN_MAX_CHARS = 7;
 /** These faces come with lettering of their own, where a balloon would sit. */
 const DRAWN_WORDS: readonly Face[] = ['objection', 'sad'];
@@ -77,12 +80,17 @@ export function narrate(at: number, previousAt: number | null, now: number): str
   return `${lead}${day}${clockWords(d)}。`;
 }
 
-export function buildPanels(turns: readonly PwaChatTurn[], opts: { now: number; thinking?: boolean }): Panel[] {
+export function buildPanels(turns: readonly PwaChatTurn[], opts: { now: number; thinking?: boolean; from?: number }): Panel[] {
   const beats = turns.map((turn) => (turn.role === 'assistant' ? splitReply(turn.content) : []));
   const faces = castFaces(beats.flat());
+  const from = opts.from ?? 0; // Faces depend on earlier ones, so cast everything and draw the tail.
   const panels: Panel[] = [];
   let previousAt: number | null = null;
   for (const [index, turn] of turns.entries()) {
+    if (index < from) {
+      faces.splice(0, beats[index].length);
+      continue;
+    }
     const at = Date.parse(turn.timestamp);
     if (Number.isFinite(at)) {
       if (previousAt === null || at - previousAt >= NARRATION_GAP_MS) {
@@ -91,7 +99,7 @@ export function buildPanels(turns: readonly PwaChatTurn[], opts: { now: number; 
       previousAt = at;
     }
     if (turn.role === 'user') {
-      panels.push({ kind: 'mine', text: turn.content, hamster: turn.content.length <= 14 });
+      panels.push({ kind: 'mine', text: turn.content, hamster: turn.content.length <= HAMSTER_MAX_CHARS });
       continue;
     }
     beats[index].forEach((text, i) => {
@@ -194,7 +202,7 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
   const drawMine = (strip: HTMLElement, panel: Extract<Panel, { kind: 'mine' }>) => {
     if (panel.hamster) {
       const pal = el('div', 'pal');
-      pal.appendChild(cast('calm'));
+      pal.innerHTML = hamsterSvg(hamsterMood(panel.text));
       strip.append(pal, el('div', 'gutter'));
       strip.classList.add('has-pal');
     }
@@ -213,7 +221,7 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
 
   const render: ComicPage['render'] = (turns, opts) => {
     lastArgs = [turns, opts];
-    const list = buildPanels(turns.slice(-shown), { now: Date.now(), thinking: opts.thinking });
+    const list = buildPanels(turns, { now: Date.now(), thinking: opts.thinking, from: Math.max(0, turns.length - shown) });
     if (turns.length === 0) list.unshift({ kind: 'hers', text: opts.emptyText, face: 'calm', balloon: false, note: '' });
     const nodes: HTMLElement[] = [];
     if (turns.length > shown) {
