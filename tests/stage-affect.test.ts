@@ -168,7 +168,8 @@ describe('Phase 4 zero-LLM affect inference & dual-layer expression blender', ()
     expect(html).toContain('xAffect');
     expect(html).toContain('affectPreviewBtns');
     const appJs = fs.readFileSync(path.join(outDir, 'app.js'), 'utf8');
-    expect(appJs).toContain('3clever');
-    expect(appJs).toContain('4OAO');
+    // The PWA acts through src/pwa/performer.ts; the blender stays with the local web page.
+    expect(appJs).toContain('objection');
+    expect(appJs).toContain('loop.motion3.json');
   });
 });

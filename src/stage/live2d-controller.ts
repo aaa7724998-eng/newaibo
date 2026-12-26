@@ -216,8 +216,8 @@ export function createLive2DController(options: Live2DControllerOptions): Live2D
       governor.boost();
       model?.internalModel?.coreModel?.setParameterValueById(id, value);
     },
-    setParameters: (params) => {
-      governor.boost();
+    setParameters: (params, quiet = false) => {
+      if (!quiet) governor.boost();
       for (const [id, value] of Object.entries(params)) {
         paramOverrides.set(id, value);
         model?.internalModel?.coreModel?.setParameterValueById(id, value);

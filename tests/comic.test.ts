@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { balloonColumns, buildPanels, faceFor, fitsBalloon, narrate, splitReply } from '../src/pwa/comic.js';
+import { balloonColumns, buildPanels, fitsBalloon, narrate, splitReply } from '../src/pwa/comic.js';
+import { castFaces, CHAT_POSES, faceFor, FACES, ROOM_PROPS } from '../src/pwa/faces.js';
+import { ACTS, createPerformer, HABITS, pickHabit, readCurves, sampleCurve, type Act } from '../src/pwa/performer.js';
 import { pickLine, renderGamingRoomMarkup, ROOM_SPOTS, spotLines } from '../src/pwa/gaming-room.js';
 import { ROOM_ATMOSPHERES } from '../src/stage/cozy-room.js';
 
@@ -65,5 +67,67 @@ describe('gaming room', () => {
     const html = fs.readFileSync(new URL('../src/pwa/index.html', import.meta.url), 'utf8');
     expect(html).toContain('data-tab="chat"');
     expect(html).toContain('下一格換你');
+  });
+});
+
+describe('acting', () => {
+  it('has a still for every face and keeps props out of the chat', () => {
+    const props = ['Param', 'Param4', 'Param14', 'Param22'];
+    expect(Object.values(ROOM_PROPS).every((p) => Object.keys(p).some((id) => props.includes(id)))).toBe(true);
+    for (const face of FACES) {
+      expect(fs.existsSync(new URL(`../src/pwa/faces/${face}.webp`, import.meta.url))).toBe(true);
+      expect(Object.keys(CHAT_POSES[face]).filter((id) => props.includes(id))).toEqual([]);
+    }
+  });
+
+  it('only uses parameters her model really has', () => {
+    const cdi = JSON.parse(fs.readFileSync(new URL('../public/models/ug/UGOfficial.cdi3.json', import.meta.url), 'utf8'));
+    const known = new Set(cdi.Parameters.map((p: { Id: string }) => p.Id));
+    const poses = [...Object.values(CHAT_POSES), ...Object.values(ACTS).flatMap((a) => (a as Act).map((b) => b.pose))];
+    for (const pose of poses) for (const id of Object.keys(pose)) expect(known.has(id), id).toBe(true);
+  });
+
+  it('keeps big faces rare and avoids the same plain face twice', () => {
+    expect(faceFor('異議！')).toBe('objection');
+    expect(faceFor('你一定很難過吧')).not.toBe('sad');
+    expect(castFaces(['異議！', '異議！', ...Array(7).fill('嗯'), '異議！']).filter((f) => f === 'objection')).toHaveLength(2);
+    expect(castFaces(['嗯', '好', '嗯'])).toEqual(['calm', 'aside', 'calm']);
+  });
+
+  it('plays an act, comes back to the held face, and talks only while speaking', () => {
+    let out: Record<string, number> = {};
+    let finished = 0;
+    const her = createPerformer({ write: (p) => { out = p; }, wake: () => {}, random: () => 0.5 });
+    const run = (ms: number) => { for (let t = 0; t < ms; t += 16) her.tick(16); };
+    her.hold('surprised');
+    run(400);
+    expect(out.Param26).toBe(1);
+    her.play('yawn', () => { finished += 1; });
+    run(1800);
+    expect(out.Param26).toBe(0);
+    expect(out.ParamMouthOpenY).toBeGreaterThan(0.8);
+    run(3000);
+    expect(finished).toBe(1);
+    expect(her.getState().act).toBeNull();
+    expect(out.Param26).toBe(1);
+    her.hold('calm');
+    run(800);
+    expect(out.ParamMouthOpenY).toBeLessThan(0.05);
+    her.speak(100, 1000);
+    run(500);
+    expect(out.ParamMouthOpenY).toBeGreaterThan(0.04);
+    run(1500);
+    expect(out.ParamMouthOpenY).toBeLessThan(0.05);
+  });
+
+  it('finds something new to do, and types with the model\'s own hand curves', () => {
+    for (const atm of ROOM_ATMOSPHERES) {
+      for (const h of HABITS) expect(pickHabit(atm, h.act, Math.random()).act).not.toBe(h.act);
+    }
+    const curves = readCurves(JSON.parse(fs.readFileSync(new URL('../public/models/ug/loop.motion3.json', import.meta.url), 'utf8')));
+    expect(curves).toHaveLength(24);
+    const leaf = curves.find((c) => c.id === 'Param31')!;
+    expect(sampleCurve(leaf.keys, 0)).toBe(0);
+    expect(sampleCurve(leaf.keys, 1.733)).toBeCloseTo(1);
   });
 });

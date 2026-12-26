@@ -75,14 +75,19 @@ body.comic-app[data-room-atmosphere='night'] {
 .strip.hers { min-height: 204px; }
 .strip.is-surprised { min-height: 226px; }
 .art { position: absolute; overflow: hidden; }
-.cast { --s: 477px; position: absolute; width: var(--s); height: var(--s); left: calc(37% - var(--s) * .463); top: -14px; }
+/* The frame is 1.4 times as wide as tall, so lettering beside her head fits. */
+.cast { --s: 477px; position: absolute; width: calc(var(--s) * 1.4); height: var(--s); left: calc(37% - var(--s) * .663); top: -14px; }
 .cast img { width: 100%; height: 100%; display: block; }
 .is-surprised .cast { --s: 540px; top: -56px; }
-.has-caption .cast { --s: 440px; top: -8px; left: calc(50% - var(--s) * .463); }
+.has-caption .cast { --s: 440px; top: -8px; left: calc(50% - var(--s) * .663); }
+.is-objection .cast { --s: 372px; top: -4px; left: calc(50% - var(--s) * .53); }
+.is-sad .cast { --s: 420px; left: calc(46% - var(--s) * .663); }
+.said-char { animation: say 1ms linear backwards; }
+@keyframes say { from { opacity: 0; } }
 /* The live canvas replaces the still under it. */
 .stage-ready .cast:has(#stageHost) img, .stage-ready #roomSlot:has(#stageHost) img { visibility: hidden; }
 .comic-app #stageHost { position: absolute; inset: 0; width: 100%; height: 100%; }
-#comic #stageHost { pointer-events: none; }
+.comic-app #stageHost { pointer-events: none; }
 body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
 
 .tone { position: absolute; inset: 0; background: radial-gradient(circle, var(--ink) 1.7px, transparent 2px) 0 0 / 8px 8px; -webkit-mask-image: linear-gradient(transparent 20%, #000); mask-image: linear-gradient(transparent 20%, #000); }
@@ -117,7 +122,7 @@ body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
 .has-pal .said { min-height: 136px; padding-left: 172px; }
 .pal { position: absolute; overflow: hidden; }
 .strip > .pal::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 146px; background: var(--paper); }
-.pal .cast { --s: 1040px; left: -697px; top: -494px; clip-path: inset(0 calc(100% - 843px) 0 0); }
+.pal .cast { --s: 1040px; left: -905px; top: -494px; clip-path: inset(0 calc(100% - 1051px) 0 0); }
 .gutter { position: absolute; inset: 0 auto 0 0; width: 170px; background: var(--line); clip-path: polygon(142px 0, 162px 0, 150px 100%, 130px 100%); }
 .gutter::after { content: ''; position: absolute; inset: 0; background: var(--page); clip-path: polygon(146px 0, 158px 0, 146px 100%, 134px 100%); }
 .dots { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; font-size: 28px; letter-spacing: 6px; color: var(--ink); }
@@ -149,9 +154,9 @@ body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
 .gaming-room-svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .gr-hop { animation: gr-hop 1.4s ease-in-out infinite; }
 @keyframes gr-hop { 0%, 60%, 100% { transform: none; } 80% { transform: translateY(-16px); } }
-#roomSlot { position: absolute; left: calc(var(--u) * -14); top: calc(var(--u) * 277); width: calc(var(--u) * 425); height: calc(var(--u) * 425); }
+#roomSlot { position: absolute; left: calc(var(--u) * -99); top: calc(var(--u) * 277); width: calc(var(--u) * 595); height: calc(var(--u) * 425); }
 #roomSlot > img { width: 100%; height: 100%; }
-#roomSlot #stageHost { cursor: pointer; }
+#roomTouch { position: absolute; inset: 0 calc(100% / 7); cursor: pointer; }
 .room-dim { position: absolute; inset: 0 -3000px; pointer-events: none; opacity: 0; transition: opacity .35s; background: radial-gradient(circle at 50% 36%, rgba(70, 60, 170, .1) 0, rgba(40, 28, 100, .38) calc(var(--u) * 190), rgba(24, 16, 58, .76) calc(var(--u) * 430)); }
 .lights-off .room-dim { opacity: 1; }
 .comic-app #roomSpots button { position: absolute; min-height: 0; padding: 0; border: 0; background: transparent; }
@@ -186,5 +191,5 @@ body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
 .comic-app .diary-entry h3, .comic-app .diary-entry small { font-size: 13px; font-weight: 400; }
 
 @media (prefers-reduced-motion: reduce) {
-  .strip.is-new, .gr-hop, .bubble.typing span { animation: none; }
+  .strip.is-new, .said-char, .gr-hop, .bubble.typing span { animation: none; }
 }

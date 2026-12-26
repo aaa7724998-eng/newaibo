@@ -1,19 +1,14 @@
-import type { AffectEmotion } from '../stage/affect.js';
-import { inferAffect } from '../stage/affect.js';
+import { castFaces, type Face } from './faces.js';
 import type { PwaChatTurn } from './storage.js';
 
 /** Turns the conversation into manga panels. Words are never dropped, only laid out. */
 
-export type Face = 'calm' | 'happy' | 'surprised' | 'tender' | 'sleepy' | 'curious' | 'teasing';
-
-const FACE_BY_EMOTION: Record<AffectEmotion, Face> = {
-  happy: 'happy', relaxed: 'calm', curious: 'curious', shy: 'tender', tender: 'tender',
-  surprised: 'surprised', teasing: 'teasing', sleepy: 'sleepy', neutral: 'calm',
-};
-
 const BALLOON_MAX_CHARS = 18;
 const MAX_PANELS_PER_REPLY = 3;
 const COLUMN_MAX_CHARS = 7;
+/** These faces come with lettering of their own, where a balloon would sit. */
+const DRAWN_WORDS: readonly Face[] = ['objection', 'sad'];
+const PANEL_BEAT_MS = 600;
 const NARRATION_GAP_MS = 3 * 60 * 60_000;
 const SLANTS = [26, 10, 24, 14] as const;
 const GUTTER = 12;
@@ -23,10 +18,6 @@ export type Panel =
   | { kind: 'hers'; text: string; face: Face; balloon: boolean; note: string }
   | { kind: 'mine'; text: string; hamster: boolean }
   | { kind: 'thinking' };
-
-export function faceFor(text: string): Face {
-  return FACE_BY_EMOTION[inferAffect({ replyText: text }).emotion];
-}
 
 /** One to three beats per reply; whatever is left over stays together in the last one. */
 export function splitReply(reply: string): string[] {
@@ -44,10 +35,6 @@ export function splitReply(reply: string): string[] {
   }
   if (beats.length <= MAX_PANELS_PER_REPLY) return beats;
   return [...beats.slice(0, MAX_PANELS_PER_REPLY - 1), beats.slice(MAX_PANELS_PER_REPLY - 1).join('')];
-}
-
-export function lastBeat(reply: string): string {
-  return splitReply(reply).at(-1) ?? reply;
 }
 
 /** Vertical balloons suit short Chinese lines; long or Latin-heavy text reads better sideways. */
@@ -91,9 +78,11 @@ export function narrate(at: number, previousAt: number | null, now: number): str
 }
 
 export function buildPanels(turns: readonly PwaChatTurn[], opts: { now: number; thinking?: boolean }): Panel[] {
+  const beats = turns.map((turn) => (turn.role === 'assistant' ? splitReply(turn.content) : []));
+  const faces = castFaces(beats.flat());
   const panels: Panel[] = [];
   let previousAt: number | null = null;
-  for (const turn of turns) {
+  for (const [index, turn] of turns.entries()) {
     const at = Date.parse(turn.timestamp);
     if (Number.isFinite(at)) {
       if (previousAt === null || at - previousAt >= NARRATION_GAP_MS) {
@@ -105,10 +94,13 @@ export function buildPanels(turns: readonly PwaChatTurn[], opts: { now: number; 
       panels.push({ kind: 'mine', text: turn.content, hamster: turn.content.length <= 14 });
       continue;
     }
-    splitReply(turn.content).forEach((text, i) => panels.push({
-      kind: 'hers', text, face: faceFor(text), balloon: fitsBalloon(text),
-      note: i === 0 && turn.proactive ? '她先開口了' : '',
-    }));
+    beats[index].forEach((text, i) => {
+      const face = faces.shift() ?? 'calm';
+      panels.push({
+        kind: 'hers', text, face, balloon: fitsBalloon(text) && !DRAWN_WORDS.includes(face),
+        note: i === 0 && turn.proactive ? '她先開口了' : '',
+      });
+    });
   }
   if (opts.thinking) panels.push({ kind: 'thinking' });
   return panels;
@@ -124,8 +116,13 @@ export interface ComicPageOptions {
   pageSize?: number;
 }
 
+/** When her newest line starts being said and for how long, in ms. */
+export interface Speech { delay: number; duration: number }
+
 export interface ComicPage {
-  render: (turns: readonly PwaChatTurn[], opts: { thinking: boolean; emptyText: string }) => void;
+  /** Returns the speech to act out when her newest panel has just appeared. */
+  render: (turns: readonly PwaChatTurn[], opts: { thinking: boolean; emptyText: string }) => Speech | null;
+  liveFace: () => Face;
   liveSlot: () => HTMLElement | null;
 }
 
@@ -133,6 +130,7 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
   const doc = scroller.ownerDocument;
   let shown = pageSize;
   let slot: HTMLElement | null = null;
+  let slotFace: Face = 'calm';
   let lastCount = -1;
   let lastArgs: Parameters<ComicPage['render']> | null = null;
 
@@ -150,6 +148,24 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
     img.alt = '';
     box.appendChild(img);
     return box;
+  };
+
+  /** Lets her say the line at the pace her mouth moves. */
+  const typeOut = (strip: HTMLElement, delay: number): Speech | null => {
+    const p = strip.querySelector('.balloon p, .caption');
+    if (!p) return null;
+    const chars = [...(p.textContent ?? '')];
+    const pace = Math.min(75, 3600 / Math.max(1, chars.length));
+    // One wrapper, because the balloon is a flex box and would split loose characters into columns.
+    const line = el('span', '');
+    line.append(...chars.map((ch, i) => {
+      if (ch === '\n') return doc.createTextNode(ch);
+      const span = el('span', 'said-char', ch);
+      span.style.animationDelay = `${Math.round(delay + i * pace)}ms`;
+      return span;
+    }));
+    p.replaceChildren(line);
+    return { delay, duration: Math.round(chars.length * pace) };
   };
 
   const drawHers = (strip: HTMLElement, panel: Extract<Panel, { kind: 'hers' }>, slant: number): HTMLElement => {
@@ -213,6 +229,8 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
     }
 
     slot = null;
+    slotFace = 'calm';
+    let speech: Speech | null = null;
     let up = 0;
     let fresh = 0;
     const firstNew = lastCount < 0 ? list.length : Math.min(lastCount, list.length - (opts.thinking ? 1 : 0));
@@ -228,8 +246,11 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
       strip.style.setProperty('--down', `${down}px`);
       strip.style.marginTop = `${GUTTER - up}px`;
       strip.append(el('div', 'ink'), el('div', 'paper'));
-      if (panel.kind === 'hers') slot = drawHers(strip, panel, down);
-      else if (panel.kind === 'mine') drawMine(strip, panel);
+      if (panel.kind === 'hers') {
+        slot = drawHers(strip, panel, down);
+        slotFace = panel.face;
+        speech = i >= firstNew && !list.slice(i + 1).some((p) => p.kind === 'hers') ? typeOut(strip, fresh * PANEL_BEAT_MS + 240) : null;
+      } else if (panel.kind === 'mine') drawMine(strip, panel);
       else {
         const dots = el('p', 'dots', '……');
         dots.setAttribute('aria-label', 'Aibo 正在想');
@@ -237,7 +258,7 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
       }
       if (i >= firstNew) {
         strip.classList.add('is-new');
-        strip.style.animationDelay = `${fresh * 420}ms`;
+        strip.style.animationDelay = `${fresh * PANEL_BEAT_MS}ms`;
         fresh += panel.kind === 'hers' ? 1 : 0;
       }
       nodes.push(strip);
@@ -249,7 +270,8 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
     scroller.replaceChildren(...nodes);
     if (stageWasHere && slot) (slot as HTMLElement).appendChild(stage);
     scroller.scrollTop = scroller.scrollHeight;
+    return speech;
   };
 
-  return { render, liveSlot: () => slot };
+  return { render, liveFace: () => slotFace, liveSlot: () => slot };
 }

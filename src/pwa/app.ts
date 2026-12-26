@@ -9,9 +9,7 @@ import {
   applyEditedFacts, describeSpecialDays, findBirthday, formatFact, loadFacts, mergeFacts, parseFactLine, saveFacts, selectFacts,
 } from '../life/facts.js';
 import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
-import { AFFECT_EMOTIONS, AFFECT_LABELS, inferAffect } from '../stage/affect.js';
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
-import { createExpressionBlender, type ExpressionBlenderSnapshot } from '../stage/expression-blender.js';
 import { createStageInteractions, DAILY_TREATS } from '../stage/interactions.js';
 import { createAmbientProactiveBridge } from '../ambient/bridge.js';
 import { createAmbientCollector } from '../ambient/collector.js';
@@ -21,8 +19,10 @@ import { createAmbientBridge } from '../native/ambient-bridge.js';
 import { createNativeBridge } from '../native/bridge.js';
 import { createLive2DController } from '../stage/live2d-controller.js';
 import { createParticleLayer } from '../stage/particles.js';
-import { createComicPage, lastBeat } from './comic.js';
+import { createComicPage } from './comic.js';
+import { FACE_LABELS, FACES } from './faces.js';
 import { pickLine, renderGamingRoomMarkup, ROOM_HELLO, ROOM_SPOTS, spotLines } from './gaming-room.js';
+import { createPerformer, pickHabit, readCurves, type ActName, type Curves } from './performer.js';
 import { createPwaProactiveController } from './proactive.js';
 import {
   exportBackupJson,
@@ -149,9 +149,10 @@ const stage = $('stageHost');
 function placeStage(): void {
   const slot = currentTab() === 'room' ? $('roomSlot') : comic.liveSlot();
   if (slot && stage.parentElement !== slot) {
-    slot.insertBefore(stage, slot.querySelector('#particleLayer'));
+    slot.insertBefore(stage, slot.querySelector('#roomTouch'));
     live2d.fit();
   }
+  performer.hold(currentTab() === 'room' ? 'calm' : comic.liveFace());
 }
 
 function setTab(tab: Tab): void {
@@ -208,7 +209,6 @@ const proactive = createPwaProactiveController({
     saveLastTrace(storage, lastTrace);
     renderHistory(false, false);
     updateLatestOverlay(event.turn.content, true);
-    triggerSpeechAffect(event.turn.content, true, event.turn.proactive?.source);
     live2d.notifyActivity();
     void native.haptic('proactive');
     void syncNativeProactive();
@@ -272,8 +272,12 @@ function updateHeaderStatus(): void {
 }
 
 function renderHistory(showResumeDivider: boolean, typing = false): void {
-  comic.render(history, { thinking: typing, emptyText: emptyComicText() });
-  if (currentTab() === 'chat') placeStage();
+  const speech = comic.render(history, { thinking: typing, emptyText: emptyComicText() });
+  if (currentTab() === 'chat') {
+    placeStage();
+    if (typing) performer.hold('aside');
+    else if (speech) performer.speak(speech.delay, speech.duration);
+  }
   messagesEl.innerHTML = '';
   if (history.length === 0 && !typing) {
     const empty = document.createElement('div');
@@ -543,7 +547,6 @@ async function drainPendingNativeProactive(): Promise<void> {
   proactive.noteBackgroundMessages(pending.length, Date.parse(latest.createdAt) || Date.now());
   renderHistory(false, false);
   updateLatestOverlay(latest.content, true);
-  triggerSpeechAffect(latest.content, true, latest.source);
   live2d.notifyActivity();
   renderXray();
   showToast(`收到 ${pending.length} 則 Aibo 背景訊息`);
@@ -645,7 +648,6 @@ async function handleSend(): Promise<void> {
     saveNotebook(storage, session.getNotebook());
     saveLastTrace(storage, lastTrace);
     renderHistory(false, false);
-    triggerSpeechAffect(result.reply, false);
     live2d.notifyActivity();
     void syncNativeProactive();
     scheduleBackup();
@@ -1045,6 +1047,7 @@ function setLights(on: boolean): void {
 $('btnLight').addEventListener('click', () => {
   const on = document.body.classList.contains('lights-off');
   setLights(on);
+  react(on ? 'squint' : 'hum');
   const line = on ? '好亮，眼睛痛。' : '這樣才有打電動的感覺。';
   showRoomCard(line, line);
 });
@@ -1060,43 +1063,67 @@ const live2d = createLive2DController({
   onStatusChange: (status) => document.body.classList.toggle('stage-ready', status === 'ready'),
 });
 void live2d.mount();
-stageHost.addEventListener('pointerdown', () => live2d.notifyActivity());
+const roomTouch = $('roomTouch');
+roomTouch.addEventListener('pointerdown', () => live2d.notifyActivity());
 
 const affectEl = $('xAffect');
 const affectPreviewEl = $('affectPreviewBtns');
-const previewBtns = new Map<string, HTMLButtonElement>();
 
-function renderAffectCard(snap: ExpressionBlenderSnapshot): void {
-  const paramStr = Object.entries(snap.targetParams)
-    .map(([k, v]) => `${k.replace(/^Param/, '')}=${v.toFixed(2)}`)
-    .join(', ');
-  const lines = [
-    `目前情緒：${snap.emotion}（${AFFECT_LABELS[snap.emotion] || snap.emotion} · ${snap.intensity.toFixed(2)}）`,
-    `命中依據：${snap.reasons.join('、') || '待機預設'}`,
-    `觸發 .exp3：${snap.activeExp3 || '無（純程序化參數）'}`,
-    `目標參數：${paramStr || '基準待機'}`,
-    `狀態：${snap.phase}${snap.remainingMs > 0 ? `（回落倒數 ${(snap.remainingMs / 1000).toFixed(1)}s）` : '（待機呼吸與眨眼）'}`,
-  ];
-  affectEl.textContent = lines.join('\n');
-  for (const [emo, btn] of previewBtns) {
-    btn.classList.toggle('active', emo === snap.emotion && snap.phase !== 'idle');
-  }
+let handCurves: Curves = [];
+void fetch('./models/ug/loop.motion3.json')
+  .then((res) => res.json())
+  .then((motion) => { handCurves = readCurves(motion); })
+  .catch(() => {}); // Her hands just stay still.
+
+const performer = createPerformer({
+  write: (params) => live2d.setParameters(params, true),
+  wake: (ms) => live2d.notifyActivity(ms),
+  curves: () => handCurves,
+  still: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+});
+live2d.setTickerHook(performer.tick);
+window.addEventListener('pointermove', (e) => {
+  performer.look((e.clientX / window.innerWidth) * 2 - 1, (e.clientY / window.innerHeight) * 2 - 1);
+}, { passive: true });
+
+let lastHabit: ActName | null = null;
+let habitTimer: number | null = null;
+const pesterTimes = new Map<string, number[]>();
+
+/** True on the third time in eight seconds. */
+function pestered(what: string): boolean {
+  const at = Date.now();
+  const recent = [...(pesterTimes.get(what) ?? []).filter((t) => at - t < 8000), at];
+  pesterTimes.set(what, recent.length >= 3 ? [] : recent);
+  return recent.length >= 3;
 }
+
+function react(act: ActName): void {
+  performer.play(act);
+  scheduleHabit(9000);
+}
+
+/** Left alone in her room, she finds something to do. */
+function scheduleHabit(afterMs = 5000 + Math.random() * 6000): void {
+  if (habitTimer !== null) window.clearTimeout(habitTimer);
+  habitTimer = window.setTimeout(() => {
+    scheduleHabit();
+    if (currentTab() !== 'room' || document.hidden || performer.getState().act) return;
+    const habit = pickHabit(room.getAtmosphere(), lastHabit, Math.random());
+    lastHabit = habit.act;
+    performer.play(habit.act, () => {
+      const after = habit.then?.[Math.floor(Math.random() * habit.then.length)];
+      if (!after) return;
+      performer.play(after.act);
+      showRoomCard(after.line, after.line);
+    });
+  }, afterMs);
+}
+scheduleHabit(3500);
 
 const particles = createParticleLayer({ host: $('particleLayer') });
-const blender = createExpressionBlender({ live2d, onChange: renderAffectCard });
-
-function triggerSpeechAffect(text: string, isProactive: boolean, proactiveSource?: string): void {
-  blender.applyAffect(inferAffect({
-    replyText: lastBeat(text),
-    isProactive,
-    proactiveSource,
-    atmosphere: room.getAtmosphere(),
-  }));
-}
-
 const interactions = createStageInteractions({
-  host: stageHost,
+  host: roomTouch,
   live2d,
   particles,
   attachTicker: false,
@@ -1104,12 +1131,13 @@ const interactions = createStageInteractions({
     live2d.notifyActivity();
     if (ev.kind === 'head-pat') void native.haptic('pat');
     else if (ev.kind === 'feed') void native.haptic('feed');
-    showRoomCard(ev.whisper, ev.whisper);
-    blender.applyAffect(inferAffect({
-      interactionKind: ev.kind,
-      interactionStreak: ev.streak,
-      atmosphere: room.getAtmosphere(),
-    }));
+    const fedUp = ev.kind === 'cheek-poke' && pestered('cheek');
+    const line = fedUp ? '再戳我真的要生氣了喔！' : ev.whisper;
+    showRoomCard(line, line);
+    if (fedUp) react('furious');
+    else if (ev.kind === 'feed') react('treat');
+    else if (ev.kind === 'head-pat') react(ev.streak >= 3 ? 'melted' : 'patted');
+    else react(ev.kind === 'cheek-poke' ? 'poked' : 'noticed');
   },
   onSensoryThought: (thought) => {
     const accepted = proactive.pushSensoryThought(thought.text, thought.topicTag, thought.ttlMs);
@@ -1124,36 +1152,28 @@ for (const spot of ROOM_SPOTS) {
   const [x, y, w, h] = spot.box;
   btn.style.cssText = `left:calc(var(--u)*${x});top:calc(var(--u)*${y});width:calc(var(--u)*${w});height:calc(var(--u)*${h})`;
   btn.addEventListener('click', () => {
-    const line = pickLine(spotLines(spot, room.getAtmosphere()), roomLine);
+    const fedUp = spot.fedUp && pestered(spot.id) ? spot.fedUp : '';
+    const line = fedUp || pickLine(spotLines(spot, room.getAtmosphere()), roomLine);
     showRoomCard(line, line);
-    live2d.notifyActivity();
-    blender.applyAffect({ emotion: spot.emotion, intensity: 0.86, reasons: [`房間：${spot.label}`] });
+    react(fedUp ? 'furious' : spot.act);
   });
   $('roomSpots').appendChild(btn);
 }
 
-live2d.setTickerHook((dt) => {
-  interactions.tick(dt);
-  blender.tick(dt, { deferWrite: Boolean(interactions.getState().activeMotion) });
-});
-
-for (const emo of AFFECT_EMOTIONS) {
+const previewBtns = FACES.map((face) => {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'affect-preview-btn';
-  btn.dataset.emotion = emo;
-  btn.textContent = `${AFFECT_LABELS[emo]} ${emo}`;
-  btn.addEventListener('click', () => {
-    live2d.notifyActivity();
-    blender.previewEmotion(emo, emo === 'neutral' ? 0 : 0.88);
-  });
+  btn.textContent = FACE_LABELS[face];
+  btn.addEventListener('click', () => performer.hold(face));
   affectPreviewEl.appendChild(btn);
-  previewBtns.set(emo, btn);
-}
-renderAffectCard(blender.getSnapshot());
+  return { face, btn };
+});
 window.setInterval(() => {
-  const snap = blender.getSnapshot();
-  if (snap.phase !== 'idle') renderAffectCard(snap);
+  if (!layoutEl.classList.contains('xray-open')) return;
+  const state = performer.getState();
+  affectEl.textContent = `目前表情：${FACE_LABELS[state.face]}（${state.face}）\n正在做：${state.act ?? '待機呼吸與眨眼'}${state.talking ? ' · 說話中' : ''}`;
+  for (const { face, btn } of previewBtns) btn.classList.toggle('active', face === state.face);
 }, 300);
 
 const closeTreatTray = () => {
@@ -1270,7 +1290,7 @@ native.onAppStateChange((isActive) => {
 });
 
 (window as unknown as { __stageDebug?: unknown }).__stageDebug = {
-  room, live2d, particles, interactions, blender, inferAffect, native, ambientCollector, ambientProactive,
+  room, live2d, particles, interactions, performer, native, ambientCollector, ambientProactive,
 };
 
 async function bootstrapNativeState(): Promise<void> {

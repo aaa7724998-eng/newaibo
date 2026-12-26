@@ -1,5 +1,5 @@
-import type { AffectEmotion } from '../stage/affect.js';
 import type { RoomAtmosphere } from '../stage/cozy-room.js';
+import type { ActName } from './performer.js';
 
 /** Her gaming room: one 390 x 760 ink drawing. Walls and floor run past both edges for wide screens. */
 
@@ -78,13 +78,15 @@ export interface RoomSpot {
   label: string;
   /** x, y, width, height in room units. */
   box: readonly [number, number, number, number];
-  emotion: AffectEmotion;
+  act: ActName;
+  /** What she says once you have done it three times in a row. */
+  fedUp?: string;
   lines: readonly string[] | Record<RoomAtmosphere, readonly string[]>;
 }
 
 export const ROOM_SPOTS: readonly RoomSpot[] = [
   {
-    id: 'window', label: '看窗外', box: [22, 74, 144, 150], emotion: 'relaxed',
+    id: 'window', label: '看窗外', box: [22, 74, 144, 150], act: 'lookOut',
     lines: {
       morning: ['早上的光斜斜的，剛好照到我的螢幕。', '這個時間外面好安靜。'],
       day: ['那個水塔看久了滿可愛的。', '鐵窗的影子會慢慢跑，我有在看。'],
@@ -92,12 +94,12 @@ export const ROOM_SPOTS: readonly RoomSpot[] = [
       night: ['外面只剩幾盞燈還亮著。', '晚上的水塔看起來像怪獸。'],
     },
   },
-  { id: 'shelf', label: '翻書架', box: [214, 96, 162, 72], emotion: 'teasing', lines: ['第三集不要動，我看到一半。', '可以借你，但要還。', '那盆是活的，我有澆水。'] },
-  { id: 'game', label: '看她在打什麼', box: [12, 226, 172, 78], emotion: 'surprised', lines: ['等一下，這關快過了。', '剛剛那個不算，我手滑。', '你要不要幫我跳這一段？'] },
-  { id: 'comic', label: '看另一個螢幕', box: [206, 226, 172, 78], emotion: 'happy', lines: ['在看我們剛剛聊的。', '你那格畫得滿帥的耶。'] },
-  { id: 'hamster', label: '戳倉鼠', box: [268, 466, 48, 66], emotion: 'surprised', lines: ['牠在喝茶，不要戳牠。', '牠看起來很老，其實跑超快。'] },
-  { id: 'pc', label: '看主機', box: [320, 536, 62, 62], emotion: 'relaxed', lines: ['風扇很吵，但是很亮。', '冬天腳放旁邊超暖。'] },
-  { id: 'tea', label: '拿她的珍奶', box: [14, 520, 58, 104], emotion: 'teasing', lines: ['那是我的，放下。', '好啦，一口。就一口。', '微糖少冰，珍珠要多。'] },
+  { id: 'shelf', label: '翻書架', box: [214, 96, 162, 72], act: 'guardShelf', lines: ['第三集不要動，我看到一半。', '可以借你，但要還。', '那盆是活的，我有澆水。'] },
+  { id: 'game', label: '看她在打什麼', box: [12, 226, 172, 78], act: 'play', lines: ['等一下，這關快過了。', '剛剛那個不算，我手滑。', '你要不要幫我跳這一段？'] },
+  { id: 'comic', label: '看另一個螢幕', box: [206, 226, 172, 78], act: 'watchComic', lines: ['在看我們剛剛聊的。', '你那格畫得滿帥的耶。'] },
+  { id: 'hamster', label: '戳倉鼠', box: [268, 466, 48, 66], act: 'startled', fedUp: '就說不要戳了！', lines: ['牠在喝茶，不要戳牠。', '牠看起來很老，其實跑超快。'] },
+  { id: 'pc', label: '看主機', box: [320, 536, 62, 62], act: 'lookDown', lines: ['風扇很吵，但是很亮。', '冬天腳放旁邊超暖。'] },
+  { id: 'tea', label: '拿她的珍奶', box: [14, 520, 58, 104], act: 'refuse', fedUp: '你再拿一次試試看。', lines: ['那是我的，放下。', '好啦，一口。就一口。', '微糖少冰，珍珠要多。'] },
 ];
 
 export const ROOM_HELLO: Record<RoomAtmosphere, readonly string[]> = {

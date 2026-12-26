@@ -133,7 +133,8 @@ export interface Live2DController {
   setExpression: (name: Live2DExpressionId) => Promise<boolean>;
   resetExpression: () => void;
   setParameter: (id: string, value: number) => void;
-  setParameters: (params: Record<string, number>) => void;
+  /** `quiet` writes leave the frame rate alone, so a per-frame caller can still go idle. */
+  setParameters: (params: Record<string, number>, quiet?: boolean) => void;
   clearParameter: (id: string) => void;
   clearParameters: () => void;
   getParameter: (id: string) => number | null;
