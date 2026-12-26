@@ -106,6 +106,7 @@ export async function buildPages(outDir = DEFAULT_OUT_DIR) {
   fs.copyFileSync(path.join(PWA_SRC_DIR, 'comic.css'), path.join(outDir, 'comic.css'));
   assetFiles.push('comic.css');
   copyDirRecursive(path.join(PWA_SRC_DIR, 'faces'), path.join(outDir, 'faces'), 'faces', assetFiles);
+  copyDirRecursive(path.join(PWA_SRC_DIR, 'icons'), path.join(outDir, 'icons'), 'icons', assetFiles);
   copyDirRecursive(path.join(FONT_DIR, 'files'), path.join(outDir, 'fonts', 'files'), 'fonts/files', assetFiles);
   for (const [from, to] of [['index.css', 'marker-gothic.css'], ['LICENSE', 'LICENSE']]) {
     fs.copyFileSync(path.join(FONT_DIR, from), path.join(outDir, 'fonts', to));

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Her half-closed eyes in a speech balloon. Status bar icons keep only the shape. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M12,2.5C6.2,2.5 1.8,6.2 1.8,11C1.8,13.6 3.1,15.9 5.2,17.4L3.6,21.6L9,19.1C10,19.4 11,19.5 12,19.5C17.8,19.5 22.2,15.8 22.2,11C22.2,6.2 17.8,2.5 12,2.5ZM5.6,9.4L10.8,9.4C10.8,12 9.8,13.6 8.2,13.6C6.6,13.6 5.6,12 5.6,9.4ZM13.2,9.4L18.4,9.4C18.4,12 17.4,13.6 15.8,13.6C14.2,13.6 13.2,12 13.2,9.4Z" />
+</vector>
