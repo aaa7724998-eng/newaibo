@@ -118,7 +118,6 @@ describe('Anti-Robot Context Firewall (evaluateAmbientFirewall)', () => {
       history: [],
       curiosityThought: null,
     };
-    expect(evaluateProactiveGate({ ...gateBase, systemDnd: true })).toMatchObject({ allowed: false, skipReason: 'system-dnd' });
     expect(evaluateProactiveGate({ ...gateBase, calendarBusy: true })).toMatchObject({ allowed: false, skipReason: 'calendar-busy' });
   });
 
@@ -234,11 +233,11 @@ describe('Ambient-to-Proactive low-intrusion bridge', () => {
     expect(second.firewall.cue).toBeNull();
     expect(pushSensoryThought).toHaveBeenCalledTimes(1);
 
-    // When DND activates, silence flag flips true and background hint clears immediately
+    // DND stops sensor cues, but she may still speak (the phone delivers it silently)
     dnd = true;
     const silentRes = await bridge.refreshAndEvaluate({ force: true });
     expect(silentRes.firewall.suppressProactive).toBe(true);
-    expect(bridge.getProactiveSilence()).toEqual({ systemDnd: true, calendarBusy: false });
+    expect(bridge.getProactiveSilence()).toEqual({ calendarBusy: false });
     expect(bridge.getBackgroundSyncPatch().curiosityHint).toBe('');
 
     const diag = bridge.getDiagnostics();

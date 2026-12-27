@@ -42,7 +42,7 @@ export interface ProactiveMetadata {
 }
 
 export type GateSkipReason =
-  | 'disabled' | 'no-active-sse' | 'user-in-flight' | 'system-dnd' | 'calendar-busy'
+  | 'disabled' | 'no-active-sse' | 'user-in-flight' | 'calendar-busy'
   | 'quiet-hours' | 'unanswered-streak' | 'cooldown' | 'no-trigger';
 
 export type GateDecision =
@@ -53,7 +53,7 @@ export interface GateInput {
   now: number; config: ProactiveConfig; activeSseClients: number; userInFlight: boolean;
   unansweredStreak: number; nextAllowedAt: number; lastActivityAt: number;
   history: ChatTurn[]; curiosityThought: CuriosityThought | null;
-  systemDnd?: boolean; calendarBusy?: boolean;
+  calendarBusy?: boolean;
 }
 
 export interface ProactiveStateSnapshot {

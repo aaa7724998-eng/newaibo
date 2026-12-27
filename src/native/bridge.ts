@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { BackgroundStatus } from './background-status.js';
 
 export type HapticKind = 'pat' | 'feed' | 'proactive';
 export type SecretStorageMode = 'keystore' | 'fallback' | 'empty' | 'web';
@@ -72,7 +73,7 @@ export interface AiboProactiveNativePlugin {
   syncState(payload: BackgroundSyncPayload): Promise<{ synced: boolean; enabled: boolean }>;
   consumePendingMessages(): Promise<{ messages: PendingProactiveMessage[] }>;
   triggerTestNotification(): Promise<{ enqueued: boolean }>;
-  getBackgroundStatus(): Promise<{ enabled: boolean; lastRunAt: number; lastSkipReason: string; pendingCount: number }>;
+  getBackgroundStatus(): Promise<BackgroundStatus>;
 }
 
 export interface BackupResult {
@@ -112,6 +113,7 @@ export interface NativeBridge {
   syncBackgroundProactive(payload: BackgroundSyncPayload): Promise<boolean>;
   consumePendingProactiveMessages(): Promise<PendingProactiveMessage[]>;
   triggerTestBackgroundPush(): Promise<boolean>;
+  getBackgroundStatus(): Promise<BackgroundStatus | null>;
   saveBackup(json: string, date: string): Promise<BackupResult>;
   loadBackup(): Promise<string>;
   applyInitialInsets(): Promise<WindowInsets | null>;
@@ -206,6 +208,7 @@ export function createNativeBridge(deps: NativeBridgeDeps = {}): NativeBridge {
     },
     triggerTestBackgroundPush: async () =>
       proactive ? safeRun(async () => Boolean((await proactive.triggerTestNotification()).enqueued), false) : false,
+    getBackgroundStatus: async () => (proactive ? safeRun(() => proactive.getBackgroundStatus(), null) : null),
     saveBackup: async (json, date) => {
       const failed = { privateSaved: false, location: '' };
       if (!backup) return failed;

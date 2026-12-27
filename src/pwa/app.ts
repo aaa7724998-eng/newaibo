@@ -16,6 +16,7 @@ import { createAmbientCollector } from '../ambient/collector.js';
 import { AMBIENT_SIGNAL_CATEGORIES } from '../ambient/summarizer.js';
 import type { OptionalAmbientLayer } from '../ambient/types.js';
 import { createAmbientBridge } from '../native/ambient-bridge.js';
+import { describeBackgroundRun } from '../native/background-status.js';
 import { createNativeBridge } from '../native/bridge.js';
 import { createLive2DController } from '../stage/live2d-controller.js';
 import { createParticleLayer } from '../stage/particles.js';
@@ -197,7 +198,7 @@ const proactive = createPwaProactiveController({
   hasApiKey: () => settings.apiKey.trim().length > 0,
   isUserInFlight: () => busy,
   getEpoch: () => activityEpoch,
-  getAmbientSilence: () => ambientProactiveRef?.getProactiveSilence() ?? { systemDnd: false, calendarBusy: false },
+  getAmbientSilence: () => ambientProactiveRef?.getProactiveSilence() ?? { calendarBusy: false },
   onProactiveTurn: (event) => {
     history.push(event.turn);
     lastTrace = event.trace;
@@ -413,8 +414,10 @@ function renderAmbientXrayCard(): void {
   ].join(' · ');
 
   const silenceLine = fw?.suppressProactive
-    ? `靜默閘門：已強制靜默（${fw.silenceReason} — ${fw.triggerDetail || ''}）`
-    : '靜默閘門：正常（無 DND / 行事曆忙碌攔截）';
+    ? fw.silenceReason === 'system-dnd'
+      ? '靜默閘門：勿擾中，她仍會傳訊息，但不響也不震'
+      : `靜默閘門：已強制靜默（${fw.silenceReason} — ${fw.triggerDetail || ''}）`
+    : '靜默閘門：正常（無行事曆忙碌攔截）';
 
   const summaryParts: string[] = [];
   if (snap) {
@@ -488,7 +491,8 @@ async function refreshKeepAliveCard(): Promise<void> {
   kaDeviceInfo.textContent = `${brand}（${st.model} · Android API ${st.sdkInt}）· 建議開啟「自啟動」與「省電無限制」以確保鎖屏推播。`;
   setBadge(kaNotifStatus, st.notificationsGranted, '已允許', '未允許');
   setBadge(kaBatteryStatus, st.isIgnoringBatteryOptimizations, '無限制', '受系統限制');
-  setBadge(kaDndStatus, !st.dndActive, '正常提醒', '勿擾靜默中');
+  setBadge(kaDndStatus, !st.dndActive, '正常提醒', '勿擾中，只靜靜傳');
+  $('kaLastRun').textContent = describeBackgroundRun(await native.getBackgroundStatus(), Date.now());
 }
 
 async function syncNativeProactive(): Promise<void> {

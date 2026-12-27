@@ -69,7 +69,6 @@ class AiboProactiveWorker(
             BgGateInput(
                 enabled = prefs.getBoolean("proactiveEnabled", true),
                 hasApiKey = apiKey.isNotBlank(),
-                dndActive = dndActive,
                 quietEnabled = prefs.getBoolean("quietEnabled", true),
                 quietStartHour = prefs.getInt("quietStartHour", 23),
                 quietEndHour = prefs.getInt("quietEndHour", 8),
@@ -91,7 +90,7 @@ class AiboProactiveWorker(
             if (isTest && gate.skipReason == "no-api-key") {
                 val sample = "（測試推播）Aibo 已經準備好囉，填入 API Key 就會自己傳訊息給你。"
                 appendPendingMessage(prefs, sample, "idle", "HyperOS 3 通知通道測試", nowMs)
-                postNotification("Aibo 測試通知", sample)
+                postNotification("Aibo 測試通知", sample, dndActive)
                 prefs.edit()
                     .putLong("lastRunAt", nowMs)
                     .putString("lastSkipReason", "")
@@ -187,7 +186,7 @@ class AiboProactiveWorker(
             }
             .apply()
 
-        postNotification(if (isTest) "Aibo（背景測試）" else "Aibo", cleaned)
+        postNotification(if (isTest) "Aibo（背景測試）" else "Aibo", cleaned, dndActive)
         return Result.success()
     }
 
@@ -271,7 +270,7 @@ class AiboProactiveWorker(
         prefs.edit().putString("pendingMessagesJson", trimmed.toString()).apply()
     }
 
-    private fun postNotification(title: String, body: String) {
+    private fun postNotification(title: String, body: String, silent: Boolean) {
         val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -308,6 +307,8 @@ class AiboProactiveWorker(
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            // Do Not Disturb: the message waits quietly, without sound, vibration or a pop-up.
+            .setSilent(silent)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()

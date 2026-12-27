@@ -141,7 +141,6 @@ class AiboPhase2Test {
         val base = BgGateInput(
             enabled = true,
             hasApiKey = true,
-            dndActive = false,
             quietEnabled = true,
             quietStartHour = 23,
             quietEndHour = 8,

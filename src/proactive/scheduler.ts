@@ -27,7 +27,7 @@ export interface ProactiveSchedulerOptions {
   onStatusChange?: (status: ProactiveStateSnapshot) => void;
   curiositySource?: CuriositySource;
   incidentRecorder?: IncidentRecorder;
-  getAmbientSilence?: () => { systemDnd?: boolean; calendarBusy?: boolean };
+  getAmbientSilence?: () => { calendarBusy?: boolean };
   now?: () => number;
   random?: () => number;
 }

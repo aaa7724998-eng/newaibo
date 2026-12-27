@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { describeBackgroundRun } from '../src/native/background-status.js';
 import {
   createNativeBridge,
   type AiboDeviceNativePlugin,
@@ -191,5 +192,18 @@ describe('AMOLED 120Hz dynamic frame governor', () => {
     expect(transitions.length).toBeGreaterThanOrEqual(5);
     gov.destroy();
     vi.useRealTimers();
+  });
+});
+
+describe('why she did not write', () => {
+  const now = new Date(2026, 11, 27, 13, 0).getTime();
+  const status = (over = {}) => ({ enabled: true, lastRunAt: now - 10 * 60_000, lastSkipReason: '', pendingCount: 0, ...over });
+
+  it('explains the last background check in plain words', () => {
+    expect(describeBackgroundRun(null, now)).toBe('');
+    expect(describeBackgroundRun(status(), now)).toBe('背景上次檢查 12/27 12:50，她傳了訊息給你。');
+    expect(describeBackgroundRun(status({ lastSkipReason: 'silent' }), now)).toContain('決定先安靜');
+    expect(describeBackgroundRun(status({ lastRunAt: 0 }), now)).toContain('還沒有叫醒過她');
+    expect(describeBackgroundRun(status({ lastRunAt: now - 5 * 3_600_000 }), now)).toContain('超過兩小時');
   });
 });

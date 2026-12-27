@@ -41,7 +41,7 @@ export interface AmbientProactiveBridge {
     snapshot: AmbientSnapshot;
     firewall: AmbientFirewallResult;
   }>;
-  getProactiveSilence(): { systemDnd: boolean; calendarBusy: boolean };
+  getProactiveSilence(): { calendarBusy: boolean };
   getBackgroundSyncPatch(): {
     curiosityHint: string;
     calendarBusy: boolean;
@@ -126,12 +126,11 @@ export function createAmbientProactiveBridge(
     },
     getProactiveSilence: () => {
       const latest = opts.collector.getState().latestSnapshot;
-      const systemDnd = Boolean(latest?.base.dndActive);
       const calendarBusy = Boolean(
         latest?.calendar.available &&
           (latest.calendar.busyNow === true || latest.calendar.busyWithin30m === true),
       );
-      return { systemDnd, calendarBusy };
+      return { calendarBusy };
     },
     getBackgroundSyncPatch: () => {
       const now = nowFn();

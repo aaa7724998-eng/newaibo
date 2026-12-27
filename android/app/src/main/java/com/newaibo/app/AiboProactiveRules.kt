@@ -6,7 +6,6 @@ import org.json.JSONObject
 data class BgGateInput(
     val enabled: Boolean,
     val hasApiKey: Boolean,
-    val dndActive: Boolean,
     val quietEnabled: Boolean,
     val quietStartHour: Int,
     val quietEndHour: Int,
@@ -54,7 +53,7 @@ object AiboProactiveRules {
         if (isTest) return false
         val h = normalizeHour(hour)
         val allowed = when (slot) {
-            "morning" -> h in 7..10
+            "morning" -> h in 7..11
             "night" -> h in 21..23
             else -> h in 8..22
         }
@@ -74,7 +73,6 @@ object AiboProactiveRules {
         if (!input.isTest) {
             if (!input.enabled) return BgGateDecision(false, "disabled")
             if (!input.hasApiKey) return BgGateDecision(false, "no-api-key")
-            if (input.dndActive) return BgGateDecision(false, "system-dnd")
             if (input.calendarBusy) return BgGateDecision(false, "calendar-busy")
             if (isWithinQuietHours(input.currentHour, input.quietEnabled, input.quietStartHour, input.quietEndHour)) {
                 return BgGateDecision(false, "quiet-hours")

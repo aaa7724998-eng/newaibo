@@ -9,7 +9,7 @@ import org.junit.Test
 class AiboLifeRulesTest {
     private fun gate(birthday: Boolean, quiet: Boolean = false) = AiboProactiveRules.evaluateBackgroundGate(
         BgGateInput(
-            enabled = true, hasApiKey = true, dndActive = false, quietEnabled = quiet,
+            enabled = true, hasApiKey = true, quietEnabled = quiet,
             quietStartHour = 0, quietEndHour = 23, currentHour = 10, unansweredStreak = 3,
             maxUnansweredStreak = 3, nowMs = 100_000_000L, nextAllowedAtMs = 200_000_000L,
             lastActivityAtMs = 0L, idleThresholdMs = 60_000L, slot = "day", birthdayGreetingDue = birthday,

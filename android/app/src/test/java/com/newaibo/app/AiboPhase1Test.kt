@@ -100,6 +100,10 @@ class AiboPhase1Test {
 
         assertFalse(AiboProactiveRules.isStaleSlot("morning", 8, false))
         assertTrue(AiboProactiveRules.isStaleSlot("morning", 15, false))
+        // Every hour outside quiet hours must be reachable.
+        for (hour in 8..22) {
+            assertFalse("hour $hour", AiboProactiveRules.isStaleSlot(AiboProactiveRules.detectSlot(hour), hour, false))
+        }
         assertFalse(AiboProactiveRules.isStaleSlot("night", 22, false))
         assertTrue(AiboProactiveRules.isStaleSlot("night", 10, false))
         assertFalse(AiboProactiveRules.isStaleSlot("morning", 15, true))
@@ -110,7 +114,6 @@ class AiboPhase1Test {
         val base = BgGateInput(
             enabled = true,
             hasApiKey = true,
-            dndActive = false,
             quietEnabled = true,
             quietStartHour = 23,
             quietEndHour = 8,
@@ -128,7 +131,6 @@ class AiboPhase1Test {
         assertTrue(AiboProactiveRules.evaluateBackgroundGate(base).allowed)
         assertEquals("disabled", AiboProactiveRules.evaluateBackgroundGate(base.copy(enabled = false)).skipReason)
         assertEquals("no-api-key", AiboProactiveRules.evaluateBackgroundGate(base.copy(hasApiKey = false)).skipReason)
-        assertEquals("system-dnd", AiboProactiveRules.evaluateBackgroundGate(base.copy(dndActive = true)).skipReason)
         assertEquals("quiet-hours", AiboProactiveRules.evaluateBackgroundGate(base.copy(currentHour = 23)).skipReason)
         assertEquals("unanswered-streak", AiboProactiveRules.evaluateBackgroundGate(base.copy(unansweredStreak = 1)).skipReason)
         assertEquals("cooldown", AiboProactiveRules.evaluateBackgroundGate(base.copy(nextAllowedAtMs = base.nowMs + 1000)).skipReason)
@@ -136,7 +138,7 @@ class AiboPhase1Test {
         assertEquals("stale-slot", AiboProactiveRules.evaluateBackgroundGate(base.copy(slot = "morning")).skipReason)
 
         // Test trigger bypasses timing/DND/streak guards when API key exists
-        assertTrue(AiboProactiveRules.evaluateBackgroundGate(base.copy(dndActive = true, unansweredStreak = 3, isTest = true)).allowed)
+        assertTrue(AiboProactiveRules.evaluateBackgroundGate(base.copy(unansweredStreak = 3, isTest = true)).allowed)
         assertEquals("no-api-key", AiboProactiveRules.evaluateBackgroundGate(base.copy(hasApiKey = false, isTest = true)).skipReason)
     }
 
