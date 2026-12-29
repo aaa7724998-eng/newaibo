@@ -1,9 +1,9 @@
 import { DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK, sanitizeNotebook } from '../core/notebook.js';
 import type { ChatTurn, NotebookDiff, TurnTrace } from '../core/types.js';
-import { sanitizeCares, type Care } from '../life/cares.js';
-import { sanitizeDiary, type DiaryEntry } from '../life/diary.js';
-import { sanitizeFacts, type LastingFact } from '../life/facts.js';
+import { CARES_STORAGE_KEY, sanitizeCares, type Care } from '../life/cares.js';
+import { DIARY_STORAGE_KEY, sanitizeDiary, type DiaryEntry } from '../life/diary.js';
+import { FACTS_STORAGE_KEY, sanitizeFacts, SEED_FACTS, type LastingFact } from '../life/facts.js';
 import { DEFAULT_PROACTIVE_CONFIG, normalizeHour, resolveDefaultTimeZone } from '../proactive/gate.js';
 import type { ProactiveMetadata, ProactivePersistedRuntime } from '../proactive/types.js';
 
@@ -328,3 +328,21 @@ export function parseBackupJson(raw: string): Pick<PwaBackupPayload, 'notebook' 
     ...(parsed.cares ? { cares: sanitizeCares(parsed.cares) } : {}),
   };
 }
+
+function loadList<T>(storage: StorageLike, key: string, sanitize: (raw: unknown) => T[], fallback: T[] = []): T[] {
+  try {
+    const raw = storage.getItem(key);
+    return raw === null ? fallback : sanitize(JSON.parse(raw));
+  } catch {
+    return fallback;
+  }
+}
+
+export const loadFacts = (storage: StorageLike): LastingFact[] =>
+  loadList(storage, FACTS_STORAGE_KEY, sanitizeFacts, SEED_FACTS.map((f) => ({ ...f })));
+export const loadDiary = (storage: StorageLike): DiaryEntry[] => loadList(storage, DIARY_STORAGE_KEY, sanitizeDiary);
+export const loadCares = (storage: StorageLike): Care[] => loadList(storage, CARES_STORAGE_KEY, sanitizeCares);
+
+export const saveFacts = (storage: StorageLike, facts: LastingFact[]): void => storage.setItem(FACTS_STORAGE_KEY, JSON.stringify(facts));
+export const saveDiary = (storage: StorageLike, diary: DiaryEntry[]): void => storage.setItem(DIARY_STORAGE_KEY, JSON.stringify(diary));
+export const saveCares = (storage: StorageLike, cares: Care[]): void => storage.setItem(CARES_STORAGE_KEY, JSON.stringify(cares));

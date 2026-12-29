@@ -1,4 +1,3 @@
-import type { StorageLike } from '../pwa/storage.js';
 import { overlap } from './facts.js';
 
 /** One thing on her mind: what it is, and from when it feels right to bring it up. */
@@ -102,16 +101,4 @@ export function sanitizeCares(raw: unknown): Care[] {
       ...(num(c.doneAt) ? { doneAt: c.doneAt } : {}),
     }))
     .slice(-MAX_CARES);
-}
-
-export function loadCares(storage: StorageLike): Care[] {
-  try {
-    return sanitizeCares(JSON.parse(storage.getItem(CARES_STORAGE_KEY) ?? '[]'));
-  } catch {
-    return [];
-  }
-}
-
-export function saveCares(storage: StorageLike, cares: Care[]): void {
-  storage.setItem(CARES_STORAGE_KEY, JSON.stringify(cares));
 }

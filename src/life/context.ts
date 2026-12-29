@@ -1,4 +1,5 @@
 import type { AmbientSnapshot } from '../ambient/types.js';
+import type { ChatTurn } from '../core/types.js';
 import { dueCare, type Care } from './cares.js';
 import { recallMoments, type DiaryEntry } from './diary.js';
 import { describeSpecialDays, overlap, saidBefore, selectFacts, type LastingFact } from './facts.js';
@@ -18,20 +19,51 @@ export function describeCare(snapshot: AmbientSnapshot | null, now: number): str
   return notes.length ? `你隱約知道：${notes.slice(0, 2).join('，')}。` : '';
 }
 
+const plain = (text: string): string => text.replace(/[\s\p{P}\p{S}]/gu, '');
+const pieces = (text: string, n: number): string[] =>
+  [...new Set(Array.from({ length: Math.max(0, text.length - n + 1) }, (_, i) => text.slice(i, i + n)))];
+
 /** Phrases in three or more of her last eight replies: pet jokes wear out when they come every time. */
 export function wornPhrases(said: string[]): string[] {
-  const lines = said.slice(-8).map((t) => t.replace(/[\s\p{P}\p{S}]/gu, ''));
+  const lines = said.slice(-8).map(plain);
   const found: string[] = [];
   for (let n = 8; n >= 4; n -= 1) {
-    const seen = new Map<string, number>();
-    for (const line of lines) {
-      for (const x of new Set(Array.from({ length: Math.max(0, line.length - n + 1) }, (_, i) => line.slice(i, i + n)))) {
-        seen.set(x, (seen.get(x) ?? 0) + 1);
-      }
+    for (const x of new Set(lines.flatMap((line) => pieces(line, n)))) {
+      if (!/放假|上班/.test(x) && lines.filter((l) => l.includes(x)).length >= 3 && !found.some((f) => overlap(f, x) >= 0.3)) found.push(x);
     }
-    for (const [x, times] of seen) if (times >= 3 && !found.some((f) => overlap(f, x) >= 0.3)) found.push(x);
   }
   return found.slice(0, 3);
+}
+
+/** A wish of hers that she raised three times lately has been heard; it can wait until its day. */
+export function restingWishes(facts: LastingFact[], said: string[]): string[] {
+  const lines = said.slice(-20);
+  const found: string[] = [];
+  for (const x of facts.filter((f) => f.who === '我').flatMap((f) => pieces(f.value.replace(/[\p{P}\s]/gu, '|'), 3))) {
+    if (/[|班假我你]|對方|下次/.test(x) || found.some((f) => overlap(f, x) > 0)) continue;
+    if (lines.filter((l) => l.includes(x)).length >= 3) found.push(x);
+  }
+  return found.slice(0, 2);
+}
+
+const ORIGIN_RE = /哪裡?(查|聽|看|學|知道|來的)|怎麼會?知道|誰(說|講|跟你|告訴)|聽誰|查到/;
+const SMALL_TALK_RE = /哪裡?|查到?|聽說?|看到?|學到?|怎麼|會|知道|誰|告訴|真的|好吃|好喝|喜歡|覺得|這個|那個|這件|那件|[你我他她的是很嗎啊呢吧了在有說講跟都也到來事]/g;
+
+/** Asked where she got something from, she can look up who really brought it up first. */
+export function traceOrigin(question: string, history: ChatTurn[]): string {
+  if (!ORIGIN_RE.test(question)) return '';
+  if (/放假|休假|上班|值班/.test(question)) return '班表和放假日是對方親口跟你說的，你照著算出日期。';
+  const earlier = history.filter((t) => t.content !== question);
+  for (const word of question.replace(SMALL_TALK_RE, ' ').split(/[\s\p{P}]+/u).filter((w) => w.length >= 2)) {
+    const first = earlier.find((t) => t.content.includes(word));
+    if (!first) continue;
+    const d = new Date(first.timestamp);
+    const day = `${d.getMonth() + 1}/${d.getDate()}`;
+    return first.role === 'user'
+      ? `「${word}」是對方在 ${day} 先跟你說的。`
+      : `「${word}」是你自己在 ${day} 先提起的。那是你腦中的印象，你沒有上網的功能，真假還沒確認過，照實告訴對方。`;
+  }
+  return '這件事的來源你說不準；你沒有上網的功能，就照實說是自己的印象。';
 }
 
 export interface LifeContextInput {
@@ -42,6 +74,7 @@ export interface LifeContextInput {
   userText: string;
   /** Her own recent lines, still visible in the conversation. */
   said?: string[];
+  history?: ChatTurn[];
   now: number;
 }
 
@@ -51,14 +84,19 @@ export function buildLifeContext(input: LifeContextInput): string {
   const fresh = (text: string) => !saidBefore(text, input.said ?? []);
   const facts = input.facts.filter((f) => f.who !== '我' || fresh(f.value));
   const moments = recallMoments(input.diary, input.userText).filter(fresh);
-  const worn = wornPhrases(input.said ?? []);
+  const special = describeSpecialDays(input.facts, input.now);
+  const resting = special.some((x) => /^今天.*放假/.test(x)) ? [] : restingWishes(input.facts, input.said ?? []);
+  const quiet = resting.some((w) => input.userText.includes(w)) ? [] : resting;
+  const worn = wornPhrases(input.said ?? []).filter((w) => !resting.some((x) => w.includes(x)));
   const care = dueCare(input.cares, input.now);
   return [
-    ...describeSpecialDays(input.facts, input.now).slice(0, 2),
+    traceOrigin(input.userText, input.history ?? []),
+    ...special.slice(0, 2),
     selectFacts(facts, input.userText, input.now),
     moments.length ? `你們一起經歷過：${moments.join('；')}` : '',
     care && care.offeredAt === undefined ? `你心裡惦記著（聊到剛好時再提）：${care.text}` : '',
     describeCare(input.snapshot, input.now),
+    quiet.length ? `${quiet.map((w) => `「${w}」`).join('')}的事對方已經聽到了，先放在心裡，這次聊別的。` : '',
     worn.length ? `這幾句你最近常講：${worn.map((w) => `「${w}」`).join('')}，這次換個新鮮的說法。` : '',
   ].filter(Boolean).join('\n');
 }

@@ -1,6 +1,5 @@
 import type { LlmCaller } from '../core/llm.js';
 import type { ChatTurn, LlmRoleConfig } from '../core/types.js';
-import type { StorageLike } from '../pwa/storage.js';
 import { bigrams } from './facts.js';
 
 export interface DiaryEntry {
@@ -168,16 +167,4 @@ export function sanitizeDiary(raw: unknown): DiaryEntry[] {
       createdAt: typeof e.createdAt === 'number' ? e.createdAt : 0,
     }))
     .slice(-MAX_DIARY_ENTRIES);
-}
-
-export function loadDiary(storage: StorageLike): DiaryEntry[] {
-  try {
-    return sanitizeDiary(JSON.parse(storage.getItem(DIARY_STORAGE_KEY) ?? '[]'));
-  } catch {
-    return [];
-  }
-}
-
-export function saveDiary(storage: StorageLike, entries: DiaryEntry[]): void {
-  storage.setItem(DIARY_STORAGE_KEY, JSON.stringify(entries));
 }

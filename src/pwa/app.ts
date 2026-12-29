@@ -6,13 +6,13 @@ import { SLIDING_WINDOW_MESSAGES } from '../core/prompt.js';
 import { hasMemories, shouldRestore } from '../life/backup.js';
 import { buildLifeContext } from '../life/context.js';
 import {
-  addCares, CARE_VALID_MS, dueCare, formatCare, loadCares, markDone, newCare, openCares, parseCareLine, saveCares, settleAfterReply, type Care,
+  addCares, CARE_VALID_MS, dueCare, formatCare, markDone, newCare, openCares, parseCareLine, settleAfterReply, type Care,
 } from '../life/cares.js';
 import {
-  addDiaryEntry, dateKey, entriesWithoutMoments, findMoments, latestMoment, loadDiary, missingDiaryDates, saveDiary, writeDiaryEntry,
+  addDiaryEntry, dateKey, entriesWithoutMoments, findMoments, latestMoment, missingDiaryDates, writeDiaryEntry,
 } from '../life/diary.js';
 import {
-  applyEditedFacts, applyShift, describeSpecialDays, findBirthday, formatFact, isShiftFact, loadFacts, dropFinishedPlans, mergeFacts, parseFactLine, readShift, saidBefore, saveFacts, selectFacts, tidyNotebook,
+  applyEditedFacts, applyShift, describeSpecialDays, findBirthday, formatFact, isShiftFact, dropFinishedPlans, mergeFacts, parseFactLine, readShift, saidBefore, selectFacts, tidyNotebook,
 } from '../life/facts.js';
 import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
@@ -39,6 +39,12 @@ import {
   loadLastDiff,
   loadLastTrace,
   loadNotebook,
+  loadCares,
+  saveCares,
+  loadDiary,
+  saveDiary,
+  loadFacts,
+  saveFacts,
   loadSettings,
   parseBackupJson,
   saveDevicePrefs,
@@ -210,7 +216,7 @@ const proactive = createPwaProactiveController({
     peekFresh: (now) => {
       const last = history[history.length - 1];
       if (last && now - Date.parse(last.timestamp) < 20 * 60_000) return null;
-      const care = dueCare(cares, now);
+      const care = dueCare(cares.map(withWish), now);
       return care && { id: care.id, text: care.text, createdAt: care.createdAt, expiresAt: care.dueAt + CARE_VALID_MS };
     },
     markConsumed: (id, now) => setCares(markDone(cares, id, now)),
@@ -260,6 +266,12 @@ const herRecentLines = () => history.slice(-SLIDING_WINDOW_MESSAGES).filter((t) 
 
 const SHIFT_CARE_RE = /班|假/;
 
+/** The first day off is the moment for what she has been saving for it. */
+function withWish(care: Care): Care {
+  const wish = care.text.endsWith('開始放假') ? facts.find((f) => f.who === '我' && f.value.includes('放假')) : undefined;
+  return wish ? { ...care, text: `${care.text}。也可以提一次你期待的事：${wish.value}` } : care;
+}
+
 /** Shifts and days off are counted from what was said, the moment it is said. */
 function noteShift(text: string, at: number): void {
   const now = Date.now();
@@ -279,7 +291,7 @@ function createSession(initialNotebook: string): CompanionSession {
     initialHistory: history,
     clock: () => Date.now(),
     getContext: (userText) => buildLifeContext({
-      facts, diary, cares, userText, now: Date.now(), said: herRecentLines(),
+      facts, diary, cares: cares.map(withWish), userText, now: Date.now(), said: herRecentLines(), history,
       snapshot: ambientCollector.getState().latestSnapshot,
     }),
     lasting: {
@@ -585,7 +597,7 @@ async function syncNativeProactive(): Promise<void> {
     reasoningEffort: settings.reasoningEffort,
     notebook: session.getNotebook(),
     recentTurnsJson: JSON.stringify(recent),
-    caresJson: JSON.stringify(openCares(cares, Date.now()).slice(0, 10).map((c) => ({
+    caresJson: JSON.stringify(openCares(cares, Date.now()).slice(0, 10).map(withWish).map((c) => ({
       id: c.id, text: c.text, dueAt: c.dueAt, expiresAt: c.dueAt + CARE_VALID_MS,
     }))),
     persona: DEFAULT_PERSONA,

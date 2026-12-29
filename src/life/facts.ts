@@ -1,5 +1,3 @@
-import type { StorageLike } from '../pwa/storage.js';
-
 export type FactWho = '對方' | '我' | '我們';
 export type FactSource = 'seed' | 'user' | 'learned';
 
@@ -196,20 +194,6 @@ export function sanitizeFacts(raw: unknown): LastingFact[] {
     const past = Array.isArray(x.past) ? x.past.filter((p) => typeof p === 'string').slice(0, 5) : [];
     return [past.length ? { ...fact, past } : fact];
   });
-}
-
-export function loadFacts(storage: StorageLike): LastingFact[] {
-  const raw = storage.getItem(FACTS_STORAGE_KEY);
-  if (raw === null) return SEED_FACTS.map((f) => ({ ...f }));
-  try {
-    return sanitizeFacts(JSON.parse(raw));
-  } catch {
-    return SEED_FACTS.map((f) => ({ ...f }));
-  }
-}
-
-export function saveFacts(storage: StorageLike, facts: LastingFact[]): void {
-  storage.setItem(FACTS_STORAGE_KEY, JSON.stringify(facts));
 }
 
 const COUNT = '(\\d{1,2}|[一二兩三四五六七八九十])\\s*天';

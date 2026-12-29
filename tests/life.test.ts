@@ -5,10 +5,10 @@ import { splitLastingSection } from '../src/core/notebook.js';
 import { buildLifeContext, describeCare } from '../src/life/context.js';
 import { missingDiaryDates, writeDiaryEntry, type DiaryEntry } from '../src/life/diary.js';
 import {
-  applyEditedFacts, describeSpecialDays, findBirthday, formatFact, loadFacts, mergeFacts, parseFactLine,
-  parseMonthDay, saveFacts, SEED_FACTS, selectFacts, type FactSource, type LastingFact,
+  applyEditedFacts, describeSpecialDays, findBirthday, formatFact, mergeFacts, parseFactLine,
+  parseMonthDay, SEED_FACTS, selectFacts, type FactSource, type LastingFact,
 } from '../src/life/facts.js';
-import { exportBackupJson, parseBackupJson } from '../src/pwa/storage.js';
+import { exportBackupJson, loadFacts, parseBackupJson, saveFacts } from '../src/pwa/storage.js';
 
 const at = (m: number, d: number, h = 12) => new Date(2026, m - 1, d, h).getTime();
 const fact = (line: string, source: FactSource = 'learned', ms = at(5, 1)): LastingFact => parseFactLine(line, source, ms)!;
