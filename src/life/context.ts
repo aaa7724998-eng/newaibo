@@ -1,7 +1,7 @@
 import type { AmbientSnapshot } from '../ambient/types.js';
 import { dueCare, type Care } from './cares.js';
 import { recallMoments, type DiaryEntry } from './diary.js';
-import { describeSpecialDays, selectFacts, type LastingFact } from './facts.js';
+import { describeSpecialDays, saidBefore, selectFacts, type LastingFact } from './facts.js';
 
 const SNAPSHOT_FRESH_MS = 3 * 3_600_000;
 
@@ -24,16 +24,21 @@ export interface LifeContextInput {
   cares: Care[];
   snapshot: AmbientSnapshot | null;
   userText: string;
+  /** Her own recent lines, still visible in the conversation. */
+  said?: string[];
   now: number;
 }
 
 /** Everything she carries into this one turn, most important first. */
 export function buildLifeContext(input: LifeContextInput): string {
-  const moments = recallMoments(input.diary, input.userText);
+  // What she just talked about is already in front of her; handing it over again makes her harp on it.
+  const fresh = (text: string) => !saidBefore(text, input.said ?? []);
+  const facts = input.facts.filter((f) => f.who !== '我' || fresh(f.value));
+  const moments = recallMoments(input.diary, input.userText).filter(fresh);
   const care = dueCare(input.cares, input.now);
   return [
     ...describeSpecialDays(input.facts, input.now).slice(0, 2),
-    selectFacts(input.facts, input.userText),
+    selectFacts(facts, input.userText, input.now),
     moments.length ? `你們一起經歷過：${moments.join('；')}` : '',
     care && care.offeredAt === undefined ? `你心裡惦記著（聊到剛好時再提）：${care.text}` : '',
     describeCare(input.snapshot, input.now),

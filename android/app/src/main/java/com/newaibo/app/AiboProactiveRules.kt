@@ -199,7 +199,7 @@ object AiboProactiveRules {
             append("\n\n## 此刻\n現在大約是${dateLabel}${period}。")
             if (gap.isNotEmpty()) append("距離上次說話${gap}。")
             if (birthdayToday) append("今天是對方的生日，你一直放在心上。")
-            if (lifeContext.isNotBlank()) append("\n${lifeContext.trim().take(200)}")
+            if (lifeContext.isNotBlank()) append("\n${lifeContext.trim().take(260)}")
         }
         val tail = buildString {
             if (cleanCare.isNotEmpty()) {
@@ -220,7 +220,7 @@ object AiboProactiveRules {
 
         try {
             val arr = JSONArray(recentTurnsJson)
-            val start = (arr.length() - 6).coerceAtLeast(0)
+            val start = (arr.length() - 12).coerceAtLeast(0)
             for (i in start until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val role = obj.optString("role", "")

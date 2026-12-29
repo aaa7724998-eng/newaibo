@@ -29,6 +29,8 @@ export interface EngineOptions {
   getContext?: (userMessage: string) => string;
   /** Lets the background refine report lasting facts, without any extra LLM call. */
   lasting?: LastingFactHooks;
+  /** How much earlier conversation the next refine reads again (once, after her memory improved). */
+  rereadTurns?: number;
 }
 
 const RESUME_REFINE_OVERLAP = 4;
@@ -51,8 +53,8 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
     role, content, timestamp,
   }));
   let turnIndex = 0;
-  let turnsSinceRefine = 0;
-  let lastRefinedCount = Math.max(0, history.length - RESUME_REFINE_OVERLAP);
+  let turnsSinceRefine = opts.rereadTurns ? 1 : 0;
+  let lastRefinedCount = Math.max(0, history.length - (opts.rereadTurns || RESUME_REFINE_OVERLAP));
   let pendingRefine: Promise<NotebookDiff> | null = null;
 
   const nowIso = () => new Date(opts.clock?.() ?? Date.now()).toISOString();

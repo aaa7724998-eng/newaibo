@@ -21,7 +21,7 @@ const MAX_TURNS = 40;
 const THOUGHT_RE = /^\s*[-*]*\s*惦記\**\s*[：:]\s*(.+)$/gm;
 const MOMENT_RE = /^\s*[-*]*\s*一起\**\s*[：:]\s*(.+)$/gm;
 const NOTHING_RE = /^[（(]?(無|沒有|沒什麼|略|省略)[）)。]?$/;
-const MOMENT_RULE = '「一起：」記下當天兩人之間值得記得的片段：一起做的事、說好的事、好笑或溫柔的瞬間。每行一件，最多兩行，30 字內，用「我」和「對方」寫清楚誰做了什麼，只取材自當天對話';
+const MOMENT_RULE = '「一起：」記下當天兩人之間真的發生了的片段：一起吃了什麼、做了什麼、誰對誰做了什麼溫柔或好笑的事。之後才要做的計畫和約定另外保存，這裡只寫已經發生的。每行一件，最多兩行，30 字內，用「我」和「對方」寫清楚誰做了什麼，只取材自當天對話';
 
 const pick = (raw: string, re: RegExp, max: number): string[] =>
   [...raw.matchAll(re)].map((m) => m[1].trim().slice(0, max)).filter((t) => t && !NOTHING_RE.test(t));

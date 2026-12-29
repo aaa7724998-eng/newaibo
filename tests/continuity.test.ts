@@ -40,7 +40,7 @@ describe('she lives in the same time as you', () => {
     });
     await session.reply('我回來了');
     expect(sent[0][0].content).toContain('現在是 12/26 週六晚上 20:05，距離上次說話約 3 天。');
-    expect(sent[0].at(-1)!.content).toBe('（隔了約 3 天）我回來了');
+    expect(sent[0].at(-1)!.content).toBe('（12/26 晚上，隔了約 3 天）我回來了');
   });
 
   it('stays quiet about short gaps and adds nothing without a clock', async () => {

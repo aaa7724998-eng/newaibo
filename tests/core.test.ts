@@ -21,7 +21,7 @@ import type { ChatTurn, LlmMessage } from '../src/core/types.js';
 
 describe('prompt builder', () => {
   it('assembles persona, notebook, and sliding window cleanly within cap', () => {
-    const turns: ChatTurn[] = Array.from({ length: 20 }, (_, i) => ({
+    const turns: ChatTurn[] = Array.from({ length: 60 }, (_, i) => ({
       role: i % 2 === 0 ? 'user' : 'assistant',
       content: `msg-${i + 1}`,
       timestamp: '2026-12-22T00:00:00Z',
@@ -33,8 +33,8 @@ describe('prompt builder', () => {
     expect(built.systemPrompt).toContain('Aibo');
     expect(built.messages[0].role).toBe('system');
     expect(built.messages.length).toBe(1 + SLIDING_WINDOW_MESSAGES);
-    expect(built.messages[1].content).toBe('msg-9');
-    expect(built.messages[built.messages.length - 1].content).toBe('msg-20');
+    expect(built.messages[1].content).toBe('msg-21');
+    expect(built.messages[built.messages.length - 1].content).toBe('msg-60');
   });
 
   it('trims oversized notebook to respect SYSTEM_PROMPT_MAX_CHARS', () => {

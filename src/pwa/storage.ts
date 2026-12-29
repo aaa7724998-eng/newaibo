@@ -63,7 +63,7 @@ export const STORAGE_KEYS = {
   devicePrefs: 'newaibo.v1.devicePrefs',
 } as const;
 
-export const MAX_STORED_HISTORY = 120;
+export const MAX_STORED_HISTORY = 200;
 
 const VALID_EFFORTS = new Set<string>(['none', 'low', 'medium', 'high']);
 const VALID_PROACTIVE_SOURCES = new Set<string>(['idle', 'curiosity', 'unfinished']);

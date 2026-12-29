@@ -1,7 +1,7 @@
 import type { ChatTurn, IdleTriggerOptions, LlmMessage } from './types.js';
 
 export const SYSTEM_PROMPT_MAX_CHARS = 1200;
-export const SLIDING_WINDOW_MESSAGES = 12;
+export const SLIDING_WINDOW_MESSAGES = 40;
 
 export interface BuiltPrompt {
   systemPrompt: string;
@@ -33,6 +33,20 @@ export function describeGap(ms: number): string {
   if (!Number.isFinite(ms) || ms < GAP_NOTE_MS) return '';
   const hours = Math.round(ms / 3_600_000);
   return hours < 24 ? `約 ${hours} 小時` : `約 ${Math.round(hours / 24)} 天`;
+}
+
+/** The window can span days, so words like 今天 or 明天 need the date they were said on. */
+function dayNotes(turns: ChatTurn[], now: number): string[] {
+  let shown = new Date(now).toDateString();
+  return turns.map((turn, i) => {
+    const at = new Date(turn.timestamp);
+    if (turn.role !== 'user' || Number.isNaN(at.getTime())) return '';
+    const day = at.toDateString() === shown ? '' : `${at.getMonth() + 1}/${at.getDate()} ${periodOf(at.getHours())}`;
+    shown = at.toDateString();
+    const gap = i > 0 ? describeGap(at.getTime() - Date.parse(turns[i - 1].timestamp)) : '';
+    const note = [day, gap && `隔了${gap}`].filter(Boolean).join('，');
+    return note && `（${note}）`;
+  });
 }
 
 /** e.g. 現在是 12/26 週六晚上 20:05，距離上次說話約 3 天。 */
@@ -94,15 +108,10 @@ export function buildPrompt(
   }
 
   const windowTurns = recentTurns.slice(-SLIDING_WINDOW_MESSAGES);
+  const notes = extras.now === undefined ? [] : dayNotes(windowTurns, extras.now);
   const messages: LlmMessage[] = [
     { role: 'system', content: systemPrompt },
-    ...windowTurns.map((t, i) => {
-      const prev = windowTurns[i - 1];
-      const gap = extras.now !== undefined && prev && t.role === 'user'
-        ? describeGap(Date.parse(t.timestamp) - Date.parse(prev.timestamp))
-        : '';
-      return { role: t.role, content: gap ? `（隔了${gap}）${t.content}` : t.content };
-    }),
+    ...windowTurns.map((t, i) => ({ role: t.role, content: (notes[i] ?? '') + t.content })),
   ];
 
   return {

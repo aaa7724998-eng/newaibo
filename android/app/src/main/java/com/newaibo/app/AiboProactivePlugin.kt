@@ -65,7 +65,7 @@ class AiboProactivePlugin : Plugin() {
             .putString("recentTurnsJson", recentTurnsJson)
             .putString("caresJson", caresJson)
             .putString("persona", persona.take(900))
-            .putString("lifeContext", lifeContext.take(200))
+            .putString("lifeContext", lifeContext.take(260))
             .putString("birthday", birthday.take(5))
             .putBoolean("calendarBusy", calendarBusy)
             .putBoolean("calendarEnabled", calendarEnabled)

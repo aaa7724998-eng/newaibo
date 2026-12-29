@@ -24,7 +24,7 @@ describe('lasting facts', () => {
     expect(merged).toHaveLength(80);
     saveFacts(storage, merged);
     expect(loadFacts(storage).slice(0, 2)).toEqual([SEED_FACTS[0], birthday]);
-    expect(selectFacts(merged, '今天好累')).toContain('自己的意識');
+    expect(selectFacts(merged, '今天好累', at(5, 1))).toContain('自己的意識');
   });
 
   it('lets new facts replace learned ones but never what the owner wrote', () => {
@@ -40,8 +40,8 @@ describe('lasting facts', () => {
 
   it('only brings up other facts when the talk touches them', () => {
     const facts = [birthday, fact('對方・過敏：海鮮')];
-    expect(selectFacts(facts, '好累')).not.toContain('海鮮');
-    expect(selectFacts(facts, '晚上吃海鮮好嗎')).toContain('海鮮');
+    expect(selectFacts(facts, '好累', at(5, 1))).not.toContain('海鮮');
+    expect(selectFacts(facts, '晚上吃海鮮好嗎', at(5, 1))).toContain('海鮮');
   });
 
   it('reads dates and knows special days, including across new year', () => {

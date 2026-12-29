@@ -16,10 +16,16 @@ export interface LastingFact {
 
 export const FACTS_STORAGE_KEY = 'newaibo.v1.facts';
 export const MAX_FACTS = 80;
-const CONTEXT_MAX_CHARS = 150;
+const CONTEXT_MAX_CHARS = 200;
 const DAY = 86_400_000;
 const EVENT_FRESH_MS = 60 * DAY;
 const FACT_LINE_RE = /^\s*[-*•]?\s*(對方|我們|我)\s*[・·｜|.\s]\s*([^：:]{1,12}?)\s*[：:]\s*(.{1,48}?)\s*$/;
+/** Plans are true for a while: shown until they are over, then let go. */
+const PLAN_RE = /放假|休假|上班|班表|值班|行程|出門|旅行|考試|面試|約/;
+const PLAN_AHEAD_DAYS = 14;
+const PLAN_KEPT_DAYS = 7;
+/** A notebook line this close to a kept fact says nothing new. */
+const REPEATED = 0.4;
 const KEEP_RE = /生日|紀念|過敏|約定|家人|名字|稱呼|看法|立場/;
 
 /** The oldest wish in this project: the owner wants her to have a mind of her own. */
@@ -101,6 +107,21 @@ function daysUntil(date: { month: number; day: number }, now: number): number {
     .reduce((best, x) => (Math.abs(x) < Math.abs(best) ? x : best));
 }
 
+const datesIn = (value: string): string[] => value.match(/(?<!\d)\d{1,2}\s*[月/]\s*\d{1,2}(?!\d)/g) ?? [];
+
+/** Days until the last date mentioned ("3/1 到 3/4" ends on 3/4); null when it is not a dated plan. */
+function daysUntilOver(f: LastingFact, now: number): number | null {
+  if (/生日|紀念/.test(f.key)) return null;
+  const last = parseMonthDay(datesIn(f.value).at(-1) ?? '');
+  if (!last || now - f.at > EVENT_FRESH_MS) return null;
+  return daysUntil(last, now);
+}
+
+/** Learned plans that ended a week ago are forgotten; everything else stays. */
+export function dropFinishedPlans(facts: LastingFact[], now: number): LastingFact[] {
+  return facts.filter((f) => f.source !== 'learned' || !PLAN_RE.test(f.key) || (daysUntilOver(f, now) ?? 0) >= -PLAN_KEPT_DAYS);
+}
+
 /** Birthdays and anniversaries repeat each year; other dated facts matter only around their day. */
 export function describeSpecialDays(facts: LastingFact[], now: number): string[] {
   const labels: Record<string, string> = { '-2': '前天', '-1': '昨天', '0': '今天', '1': '明天' };
@@ -109,7 +130,7 @@ export function describeSpecialDays(facts: LastingFact[], now: number): string[]
     const date = parseMonthDay(f.value);
     if (!date) continue;
     const yearly = /生日|紀念/.test(f.key);
-    if (!yearly && now - f.at > EVENT_FRESH_MS) continue;
+    if (!yearly && (now - f.at > EVENT_FRESH_MS || datesIn(f.value).length > 1)) continue;
     const label = labels[String(daysUntil(date, now))];
     if (label) out.push(`${label}是${f.who}的${f.key}${yearly ? '' : `（${f.value}）`}。`);
   }
@@ -132,12 +153,26 @@ export function overlap(a: string, b: string): number {
   return smaller === 0 ? 0 : [...x].filter((p) => y.has(p)).length / smaller;
 }
 
-/** The first promise and the birthday always stay; others surface only when the talk touches them. */
-export function selectFacts(facts: LastingFact[], userText: string, maxChars = CONTEXT_MAX_CHARS): string {
+export const saidBefore = (text: string, said: string[], atLeast = 0.34): boolean =>
+  said.some((line) => overlap(text, line) >= atLeast);
+
+/** The notebook is for what is new; a line that restates a kept fact only makes her repeat it. */
+export function tidyNotebook(notebook: string, facts: LastingFact[]): string {
+  const known = facts.map((f) => f.value);
+  return notebook
+    .split('\n')
+    .filter((line) => line.startsWith('#') || bigrams(line).size < 5 || !saidBefore(line, known, REPEATED))
+    .join('\n');
+}
+
+/** The first promise, the birthday and current plans always stay; others surface only when the talk touches them. */
+export function selectFacts(facts: LastingFact[], userText: string, now: number, maxChars = CONTEXT_MAX_CHARS): string {
   const heard = bigrams(userText);
   const scored = facts
     .map((f) => {
-      const always = /約定/.test(f.key) ? 100 : f.who === '對方' && /生日|名字|稱呼/.test(f.key) ? 90 : 0;
+      const left = daysUntilOver(f, now);
+      if (left !== null && left < -1) return { f, score: 0 };
+      const always = left !== null && left <= PLAN_AHEAD_DAYS ? 110 : /最初的約定/.test(f.key) ? 100 : f.who === '對方' && /生日|名字|稱呼/.test(f.key) ? 90 : 0;
       const hits = [...bigrams(f.key + f.value)].filter((b) => heard.has(b)).length;
       return { f, score: always || hits };
     })
