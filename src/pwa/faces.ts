@@ -76,10 +76,12 @@ const HINTS: ReadonlyArray<readonly [Face, number, RegExp]> = [
   ['laugh', 2.6, /哈哈|笑死|噗/],
   ['laugh', 1.5, /好笑|太扯|笑出來/],
   ['yawn', 2.6, /哈欠|哈啊|我(也)?(好|有點|快)?(睏|想睡)/],
-  ['yawn', 1.3, /補眠|睡到|躺平|賴床|天荒地老/],
+  ['yawn', 1.3, /補眠|睡到|賴床|天荒地老/],
   ['sleepy', 1.1, /大半夜|深夜|這麼晚|放空|發呆|晚安|早點睡/],
   ['sulk', 2.6, /不理你|隨便你[。！]?$|才沒有/],
   ['pout', 2.6, /^哼|小氣|不公平|才不要|不管啦|偏心|人家(也|才|只)/],
+  ['pout', 2.4, /^厚|藉口|敷衍|賴皮|不准|說話不算話|你(還|又)不信|又(偷偷|亂)?動我|(唸|等|講)(了)?多久/],
+  ['pout', 1.6, /官方說詞|你總不能|別想(逃|賴)|偷偷(幫我|把我|換)/],
   ['star', 2, /(好|超|我也)想(去|看|玩|要)|帶我去|迫不及待|一定要去|超期待/],
   ['smitten', 3, /(最|好|超)喜歡你|愛你|心動/],
   ['flustered', 2.8, /幹嘛突然|(不要|別)(這樣|亂)說|融化|羞死/],
@@ -92,22 +94,36 @@ const HINTS: ReadonlyArray<readonly [Face, number, RegExp]> = [
   ['scheming', 2.6, /嘿嘿|呵呵|計畫通|等著瞧|壞主意|整(他|她|你)一下/],
   ['worried', 2.6, /慘了|糟了|糟糕|尷尬|^呃|心虛|對不起|抱歉/],
   ['worried', 1.3, /好累|沒辦法.{0,6}(放鬆|睡|休息)|還好嗎|擔心|肚子餓|會不會太|警鈴/],
-  ['surprised', 2.4, /真的假的|蛤|天啊|竟然|不會吧|嚇|？！|！？|!{2,}/],
+  ['surprised', 2.4, /真的假的|蛤|(?<![\u4e00-\u9fff])天啊|不會吧|嚇|？！|！？|!{2,}/],
+  ['surprised', 1.2, /竟然/],
   ['surprised', 1.4, /^[^，,]{0,6}(\d|就放假|這麼多|這麼快)[^，,]{0,6}[？?]$/],
   ['happy', 1.5, /太棒|太好了|羨慕|萬歲|好耶|超讚|期待|開心|好吃|超香|吃爆|可愛|喜歡/],
-  ['shy', 2.4, /討厭啦|臉紅|害羞/],
+  ['happy', 1.6, /也太(好|爽|幸福)|福利|隨時(歡迎|奉陪)|^(早安|歡迎回來|你回來)/],
+  ['shy', 2.4, /討厭啦|臉紅|害羞|嘴巴(真|這麼|很)甜/],
   ['shy', 1.4, /稱讚|謝謝你|想跟我|跟你.{0,6}(一起|聊)/],
   ['teasing', 1.5, /被.{0,3}抓到|偷跑|偷懶|太認真|也太.{1,6}了吧|少來|嘴硬|隨便你.|影響我們|小心被|你也太/],
+  ['teasing', 2, /想得美|老實招來|該不會|游手好閒|懶得動|算盤|納涼|躺平當|打瞌睡|懷疑自己|免費(秘書|勞工)|騙不了我/],
+  ['scheming', 2.4, /這可是你說的|(絕對|才)不會?(跟你)?客氣|不客氣地/],
+  ['wink', 1.7, /認真(記|當)|(都|好好的?)記(在|著|得)|這次總算|生活品味|考不倒我|我就知道/],
   ['wink', 2.4, /秘密|交給我|包在我|放心啦|別跟別人說/],
   ['wink', 1.4, /約定|奉陪|磁場|默契|驕傲|考慮(看看|一下)?(啦|喔)|當然/],
   ['tender', 1.3, /辛苦|陪你|休息|打起精神|別太累|慢慢來|沒關係|我在|安心|舒服|玄米茶/],
+  ['tender', 1.6, /小心(燙|感冒|著涼|點)|趁熱|記得(帶|吃|喝|穿|休息)|別(淋濕|著涼|餓著|硬撐)|快去(弄|吃|睡|休息)/],
   ['curious', 1, /[？?]$/],
+  ['curious', 1.2, /^(欸|咦|嗯|喔)[？?]/],
   ['curious', 0.5, /好奇|為什麼|怎麼樣|然後呢|後來|打算/],
   ['aside', 0.9, /還好|算是|反正|好像|不是那種|腦中/],
 ];
 
 /** What she falls back on when nothing stands out: still her, just not a frozen picture. */
 const PLAIN: ReadonlyArray<readonly [Face, number]> = [['calm', 0.7], ['aside', 0.5], ['tender', 0.3], ['teasing', 0.2], ['sleepy', 0.1]];
+
+/** When the fitting face was just used, one from the same mood fits better than a blank one. */
+const KIN: Partial<Record<Face, Face>> = {
+  teasing: 'wink', scheming: 'teasing', wink: 'teasing', pout: 'sulk', sulk: 'pout', star: 'happy', happy: 'star', drool: 'star',
+  yawn: 'sleepy', laugh: 'happy', shy: 'flustered', flustered: 'shy', curious: 'aside', moved: 'tender', speechless: 'aside',
+};
+const KIN_SHARE = 0.6;
 
 const BIG: Partial<Record<Face, Face>> = { objection: 'sulk', angry: 'pout', sad: 'worried', smitten: 'tender' };
 const BIG_FACE_GAP = 8;
@@ -116,7 +132,13 @@ const JUST_USED = [1.7, 0.8, 0.5, 0.25];
 
 function scoreFaces(line: string): Map<Face, number> {
   const scores = new Map<Face, number>(PLAIN);
-  for (const [face, weight, rule] of HINTS) if (rule.test(line)) scores.set(face, (scores.get(face) ?? 0) + weight);
+  const add = (face: Face, weight: number) => scores.set(face, (scores.get(face) ?? 0) + weight);
+  for (const [face, weight, rule] of HINTS) {
+    if (!rule.test(line)) continue;
+    add(face, weight);
+    const kin = KIN[face];
+    if (kin) add(kin, weight * KIN_SHARE);
+  }
   return scores;
 }
 

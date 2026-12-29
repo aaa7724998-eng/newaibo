@@ -135,6 +135,13 @@ describe('acting', () => {
   });
 });
 
+it('shows what she means instead of a blank face', () => {
+  expect(['藉口！每次都這樣。', '厚，你又偷吃了！', '想得美。', '連下三天啊……', '天啊，也太貴', '小心燙，趁熱喝。', '嘴巴真甜。'].map(faceFor))
+    .toEqual(['pout', 'pout', 'teasing', 'calm', 'surprised', 'tender', 'shy']);
+  // A second scolding in a row stays cross rather than going blank.
+  expect(castFaces(['藉口！', '藉口！'])).toEqual(['pout', 'sulk']);
+});
+
 it('uses her whole range in an ordinary chat, and old panels keep their face as the page grows', () => {
   const chat = ['欸，你也太早起了吧。', '早餐吃了嗎？', '那間蛋餅聽起來好好吃。', '要不要去隨便你啦，我又不會攔你。', '欸，這是在稱讚我嗎？', '那當然。', '雨天？', '不過這樣就沒辦法好好休息了。', '辛苦了，坐一下。', '窩著補眠最好。', '還好不是那種很吵的地方。', '好吧。'];
   const cast = castFaces(chat);
