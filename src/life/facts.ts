@@ -47,21 +47,17 @@ export function mergeFacts(current: LastingFact[], incoming: LastingFact[]): Las
   const next = [...current];
   for (const fact of incoming) {
     const idx = next.findIndex((f) => sameSlot(f, fact));
-    if (idx < 0) {
-      next.push(fact);
-      continue;
-    }
     const old = next[idx];
-    if (old.value === fact.value) continue;
+    if (!old) next.push(fact);
+    if (!old || old.value === fact.value) continue;
     // Rewording what she already knows is not a change of mind.
     if (fact.source === 'learned' && old.value.length > 12 && overlap(old.value, fact.value) > 0.8) continue;
     if (old.source !== 'learned' && fact.source === 'learned') continue;
     next[idx] = { ...fact, past: [old.value, ...(old.past ?? [])].slice(0, 5) };
   }
-  while (next.length > MAX_FACTS) {
-    const drop = next.findIndex((f) => f.source === 'learned' && !KEEP_RE.test(f.key));
-    if (drop < 0) break;
-    next.splice(drop, 1);
+  for (let i = 0; next.length > MAX_FACTS && i < next.length;) {
+    if (next[i].source === 'learned' && !KEEP_RE.test(next[i].key)) next.splice(i, 1);
+    else i += 1;
   }
   return next;
 }
@@ -214,4 +210,41 @@ export function loadFacts(storage: StorageLike): LastingFact[] {
 
 export function saveFacts(storage: StorageLike, facts: LastingFact[]): void {
   storage.setItem(FACTS_STORAGE_KEY, JSON.stringify(facts));
+}
+
+const COUNT = '(\\d{1,2}|[一二兩三四五六七八九十])\\s*天';
+const WORK_RE = new RegExp(`(?<![早晚網線加])(?:上|值)班?要?\\s*${COUNT}`);
+/** Questions, wishes and other times say nothing certain about the plan. */
+const UNSURE_RE = /[嗎？?]|如果|要是|不用|沒有?放|沒有?排|取消|上次|之前|昨天|記得|什麼時候|哪天|希望|想要|還要|還有|剩/;
+
+/** Is this fact her working out the owner's shifts? Those dates are counted in code, never guessed. */
+export const isShiftFact = (f: LastingFact): boolean => f.who === '對方' && /班|假/.test(f.key) && datesIn(f.value).length > 0;
+
+/** "這次上四天" said on 3/1 means working 3/1 to 3/4 and off from 3/5. */
+export function readShift(text: string, at: number): { facts: LastingFact[]; offAt: number | null; days: number } | null {
+  if (UNSURE_RE.test(text)) return null;
+  const d = new Date(at);
+  const day = (offset: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset);
+  const show = (offset: number) => `${day(offset).getMonth() + 1}/${day(offset).getDate()}（週${'日一二三四五六'[day(offset).getDay()]}）`;
+  const fact = (key: string, value: string): LastingFact => ({ who: '對方', key, value, source: 'learned', at });
+  const count = (m: RegExpExecArray | null) => (m ? Number(m[1]) || '零一二三四五六七八九十'.indexOf(m[1].replace('兩', '二')) : 0);
+  const word = ['今天', '明天', '後天'].findIndex((w) => text.includes(w));
+  const start = Math.max(0, word);
+  const work = count(WORK_RE.exec(text));
+  if (work > 0) {
+    const off = start + work;
+    const span = work > 1 ? `${show(start)} 到 ${show(off - 1)}` : show(start);
+    return { facts: [fact('這次上班', span), fact('下次放假', show(off))], offAt: day(off).setHours(10), days: work };
+  }
+  if (word < 0 || !/[放休排].{0,4}假|休息.{0,2}天/.test(text)) return null;
+  const off = count(new RegExp(COUNT).exec(text));
+  const span = off > 1 ? `${show(start)} 到 ${show(start + off - 1)}` : show(start);
+  const back = off > 0 ? [fact('下次上班', show(start + off))] : [];
+  return { facts: [fact(start > 0 ? '下次放假' : '這次放假', span), ...back], offAt: start > 0 ? day(start).setHours(10) : null, days: 0 };
+}
+
+/** A newly heard shift replaces the previous one; what the owner wrote stands until it is over. */
+export function applyShift(facts: LastingFact[], shift: LastingFact[], now: number): LastingFact[] {
+  const kept = facts.filter((f) => !isShiftFact(f) || (f.source === 'user' && (daysUntilOver(f, now) ?? -1) >= 0));
+  return [...kept, ...shift.filter((f) => !kept.some((k) => sameSlot(k, f)))];
 }

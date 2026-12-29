@@ -92,13 +92,16 @@ describe('shared moments', () => {
   const base = { persona: DEFAULT_PERSONA, notebook: '', entries: [], llmConfig: { apiKey: 'x', baseUrl: '', model: 'm' }, now: at(12, 28) };
   const page = (moments?: string[]): DiaryEntry => ({ date: '2026-12-27', text: '…', thought: '', createdAt: 0, ...(moments ? { moments } : {}) });
 
-  it('are kept with the diary page and come back only when the talk touches them', async () => {
-    const entry = await writeDiaryEntry({
-      ...base, date: '2026-12-27', history: [turn('一起看流星吧', 27)],
-      caller: async () => '好亮。\n惦記：無\n一起：晚上一起看流星，我許了願\n- 一起：說好下次再看',
-    });
-    expect(entry).toMatchObject({ text: '好亮。', thought: '', moments: ['晚上一起看流星，我許了願', '說好下次再看'] });
-    expect(recallMoments([entry], '聽說今晚有流星')).toEqual(['12/27 晚上一起看流星，我許了願']);
+  it('are copied from the conversation, and come back only when the talk touches them', async () => {
+    const history = [turn('我們去看流星吧', 27), { ...turn('好啊！我要許一個很大很大的願望。', 27), role: 'assistant' as const }, turn('晚安', 27)];
+    const write = (line: string) => writeDiaryEntry({ ...base, date: '2026-12-27', history, caller: async () => `好亮。\n惦記：無\n${line}` });
+    const quote = '對方說「我們去看流星吧」，我說「我要許一個很大很大的願望」';
+    const entry = await write('一起：2｜看流星');
+    expect(entry).toMatchObject({ text: '好亮。', thought: '', moments: [`聊到看流星，${quote}`] });
+    expect((await write('- 一起：1｜一起去爬山')).moments).toEqual([quote]);
+    expect((await write('一起：9｜看流星')).moments).toEqual([]);
+    expect((await write('一起：我們一起去了海邊')).moments).toEqual([]);
+    expect(recallMoments([entry], '聽說今晚有流星')).toEqual([`12/27 聊到看流星，${quote}`]);
     expect(recallMoments([entry], '今天晚上好累')).toEqual([]);
   });
 

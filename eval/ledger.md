@@ -25,6 +25,7 @@
 | 9 | 2026-12-26 | v0.5：時間感、對話連續、永久記憶、日記、狀況關心 | `src/core/{prompt,chat,notebook,llm,types}.ts`, `src/life/*`, `src/proactive/*`, Android 背景規則 | 未跑盲測 | n/a | OWNER-APPROVED | 主人同意以單元測試代替盲測。現有 6 題只有 4–6 輪，量不到重開、隔天與長期記憶。評測不注入時鐘與永久記憶；預設模型因 `gemini-2.5-flash` 停用改為 `gemini-3.5-flash-lite`，之後的分數不可與舊輪直接比較。 |
 | 10 | 2026-12-29 | 惦記清單取代罐頭關心、一起經歷過的事、筆記本去重、人設縮短 | `src/life/{cares,diary,context,facts}.ts`, `src/core/{persona,prompt,notebook,chat}.ts`, `src/{ambient,curiosity,proactive,pwa}/*`, Android 背景規則 | 未跑盲測 | n/a | OWNER-APPROVED | 起因是真實使用紀錄：人設裡的情境例句會被照抄、主動訊息反覆說同一件事。留意 Round 2 的教訓（移除具體口語錨點曾讓 04/05/06 變軟）；若語氣變平淡，先單獨還原 `persona.ts`。 |
 | 11 | 2026-12-29 | 她記不住一小時前的事，又反覆提同一件事 | `src/core/{prompt,notebook,chat,persona}.ts`, `src/life/*`, `src/pwa/app.ts` | 未跑盲測 | n/a | OWNER-APPROVED | 根因是對話視窗只有 12 則，近況掉出後筆記本也沒接住；同一件事同時存在筆記本、永久記憶與日記，每輪重複提供。視窗改為 40 則並標日期，行程換算成日期保存。留意較長的視窗可能讓她更常模仿自己的句型。 |
+| 12 | 2026-12-29 | 看得到班表，卻算錯放假日、否認聽過，並編出沒發生的回憶 | `src/life/{facts,diary,context}.ts`, `src/core/notebook.ts`, `src/pwa/app.ts` | 未跑盲測 | n/a | OWNER-APPROVED | 視窗加長後模型仍答錯：輕量模型不適合推算日期或摘要事實。日期改由程式計算，回憶改為引用原話，重複三次以上的口頭禪會提醒換說法。 |
 
 ---
 

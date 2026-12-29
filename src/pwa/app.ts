@@ -12,7 +12,7 @@ import {
   addDiaryEntry, dateKey, entriesWithoutMoments, findMoments, latestMoment, loadDiary, missingDiaryDates, saveDiary, writeDiaryEntry,
 } from '../life/diary.js';
 import {
-  applyEditedFacts, describeSpecialDays, findBirthday, formatFact, loadFacts, dropFinishedPlans, mergeFacts, parseFactLine, saidBefore, saveFacts, selectFacts, tidyNotebook,
+  applyEditedFacts, applyShift, describeSpecialDays, findBirthday, formatFact, isShiftFact, loadFacts, dropFinishedPlans, mergeFacts, parseFactLine, readShift, saidBefore, saveFacts, selectFacts, tidyNotebook,
 } from '../life/facts.js';
 import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
@@ -251,11 +251,26 @@ function setCares(next: Care[]): void {
   renderLife();
 }
 
-/** Set once she has gone back over the conversations from before she could keep plans and moments. */
+/** How well she has gone back over earlier conversations; raised when a better way of remembering arrives. */
 const RECOLLECTED_KEY = 'newaibo.v1.recollected';
+const RECOLLECTED = '2';
 const REREAD_TURNS = 60;
 
 const herRecentLines = () => history.slice(-SLIDING_WINDOW_MESSAGES).filter((t) => t.role === 'assistant').map((t) => t.content);
+
+const SHIFT_CARE_RE = /班|假/;
+
+/** Shifts and days off are counted from what was said, the moment it is said. */
+function noteShift(text: string, at: number): void {
+  const now = Date.now();
+  const shift = readShift(text, at);
+  if (!shift) return;
+  facts = dropFinishedPlans(applyShift(facts, shift.facts, now), now);
+  saveFacts(storage, facts);
+  const others = cares.filter((c) => c.doneAt !== undefined || !SHIFT_CARE_RE.test(c.text));
+  const about = shift.days > 1 ? `對方連上${shift.days}天班，今天開始放假` : '對方今天開始放假';
+  setCares(shift.offAt && shift.offAt > now ? [...others, newCare(about, shift.offAt, now)] : others);
+}
 
 function createSession(initialNotebook: string): CompanionSession {
   return createCompanionEngineWithOptions({
@@ -271,7 +286,7 @@ function createSession(initialNotebook: string): CompanionSession {
       now: () => Date.now(),
       known: () => facts.map(formatFact).join('\n'),
       onLines: (lines) => {
-        const learned = lines.flatMap((l) => parseFactLine(l, 'learned', Date.now()) ?? []);
+        const learned = lines.flatMap((l) => parseFactLine(l, 'learned', Date.now()) ?? []).filter((f) => !isShiftFact(f));
         facts = dropFinishedPlans(mergeFacts(facts, learned), Date.now());
         saveFacts(storage, facts);
         scheduleBackup();
@@ -281,7 +296,7 @@ function createSession(initialNotebook: string): CompanionSession {
       knownCares: () => openCares(cares, Date.now()).map(formatCare).join('\n'),
       onCares: (lines) => {
         const now = Date.now();
-        setCares(addCares(cares, lines.flatMap((l) => parseCareLine(l, now) ?? []), now));
+        setCares(addCares(cares, lines.flatMap((l) => parseCareLine(l, now) ?? []).filter((c) => !SHIFT_CARE_RE.test(c.text)), now));
         void syncNativeProactive();
       },
     },
@@ -693,6 +708,7 @@ async function handleSend(): Promise<void> {
   history.push({ role: 'user', content: text, timestamp: new Date().toISOString() });
   saveHistory(storage, history);
   renderHistory(false, true);
+  noteShift(text, Date.now());
 
   try {
     const result = await session.reply(text);
@@ -886,7 +902,8 @@ async function catchUpDiary(): Promise<void> {
       scheduleBackup();
       renderLife();
     }
-    const recollecting = !storage.getItem(RECOLLECTED_KEY);
+    const recollecting = storage.getItem(RECOLLECTED_KEY) !== RECOLLECTED;
+    if (recollecting) for (const t of history) if (t.role === 'user') noteShift(t.content, Date.parse(t.timestamp));
     if (recollecting && history.length > 0) {
       const diff = await session.flushNotebook();
       if (diff.reason?.startsWith('refine-error')) throw new Error(diff.reason);
@@ -900,7 +917,7 @@ async function catchUpDiary(): Promise<void> {
       scheduleBackup();
       renderLife();
     }
-    if (recollecting) storage.setItem(RECOLLECTED_KEY, '1');
+    if (recollecting) storage.setItem(RECOLLECTED_KEY, RECOLLECTED);
   } catch {
     // Offline or out of quota: the missing days are tried again next time the app opens.
   } finally {
@@ -914,7 +931,7 @@ function offerReasonsToTalk(thought = ''): void {
   const now = Date.now();
   const fresh = describeSpecialDays(facts, now)
     // The phone greets the birthday by itself (AiboProactiveWorker); one greeting is enough.
-    .filter((line) => line.startsWith('今天') && !(native.isNative && line.includes('對方的生日')))
+    .filter((line) => line.startsWith('今天') && !line.includes('放假') && !line.includes('上班') && !(native.isNative && line.includes('對方的生日')))
     .map((line) => newCare(line, now, now));
   if (thought && !saidBefore(thought, herRecentLines())) fresh.push(parseCareLine(thought, now) ?? newCare(thought, now, now));
   if (fresh.length > 0) setCares(addCares(cares, fresh, now));
