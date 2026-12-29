@@ -20,6 +20,7 @@ import { createAmbientProactiveBridge } from '../ambient/bridge.js';
 import { createAmbientCollector } from '../ambient/collector.js';
 import type { OptionalAmbientLayer } from '../ambient/types.js';
 import { createAmbientBridge } from '../native/ambient-bridge.js';
+import { createUpdater, describeUpdate, INSTALL_MESSAGES } from '../native/updater.js';
 import { describeBackgroundRun } from '../native/background-status.js';
 import { createNativeBridge } from '../native/bridge.js';
 import { createLive2DController } from '../stage/live2d-controller.js';
@@ -497,6 +498,45 @@ async function refreshKeepAliveCard(): Promise<void> {
   setBadge(kaBatteryStatus, st.isIgnoringBatteryOptimizations, '無限制', '受系統限制');
   setBadge(kaDndStatus, !st.dndActive, '正常提醒', '勿擾中，只靜靜傳');
   $('kaLastRun').textContent = describeBackgroundRun(await native.getBackgroundStatus(), Date.now());
+}
+
+const updater = createUpdater(native.isNative);
+const UPDATE_CHECK_EVERY_MS = 6 * 3_600_000;
+let updateCheckedAt = 0;
+let updateReady = false;
+let updateBusy = false;
+
+async function checkUpdate(force = false): Promise<void> {
+  if (!native.isNative || updateBusy || (!force && Date.now() - updateCheckedAt < UPDATE_CHECK_EVERY_MS)) return;
+  updateBusy = true;
+  $('updateCard').hidden = false;
+  try {
+    const info = await updater.check();
+    // An unreachable release is asked about again next time the app opens.
+    if (info?.latest) updateCheckedAt = Date.now();
+    updateReady = Boolean(info?.available);
+    $('updateStatus').textContent = describeUpdate(info);
+    $('btnUpdate').textContent = updateReady ? '下載並更新' : '檢查更新';
+    $('btnOpenSettings').textContent = updateReady ? '有更新' : '設定';
+  } finally {
+    updateBusy = false;
+  }
+}
+
+async function installUpdate(): Promise<void> {
+  if (updateBusy) return;
+  updateBusy = true;
+  const btn = $<HTMLButtonElement>('btnUpdate');
+  btn.disabled = true;
+  $('updateStatus').textContent = '準備下載…';
+  try {
+    await autoBackup();
+    const status = await updater.install((percent) => { $('updateStatus').textContent = `下載中 ${percent}%`; });
+    $('updateStatus').textContent = INSTALL_MESSAGES[status];
+  } finally {
+    updateBusy = false;
+    btn.disabled = false;
+  }
 }
 
 async function syncNativeProactive(): Promise<void> {
@@ -1280,6 +1320,7 @@ $('btnKaTestPush').addEventListener('click', async () => {
   const ok = await native.triggerTestBackgroundPush();
   showToast(ok ? '已排入背景測試推播，幾秒後會出現在通知欄' : '無法排入測試推播', !ok);
 });
+$('btnUpdate').addEventListener('click', () => void (updateReady ? installUpdate() : checkUpdate(true)));
 $('btnKaRefresh').addEventListener('click', () => void refreshKeepAliveCard());
 
 const bindAmbientToggle = (input: HTMLInputElement, layer: OptionalAmbientLayer, label: string) => {
@@ -1335,6 +1376,7 @@ native.onAppStateChange((isActive) => {
     room.refresh();
     live2d.resume();
     void drainPendingNativeProactive();
+    void checkUpdate();
     void ambientProactive.refresh().then(() => {
       void catchUpDiary();
       void proactive.wakeAndCheck();
@@ -1380,6 +1422,7 @@ async function bootstrapNativeState(): Promise<void> {
   await syncNativeProactive();
   void catchUpDiary();
   void autoBackup();
+  void checkUpdate();
   await refreshKeepAliveCard();
   await refreshAmbientCard();
 }

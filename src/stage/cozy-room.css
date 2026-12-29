@@ -943,6 +943,7 @@ body[data-room-atmosphere='night'] .room-side-orbs {
   flex-direction: column;
   gap: 8px;
 }
+.keepalive-card[hidden] { display: none; }
 .keepalive-title {
   font-size: 13px;
   font-weight: 700;

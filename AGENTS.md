@@ -32,6 +32,7 @@
 ### 外圍 Android 原生與本地情境感知邊界（v0.4 人類明確授權）
 - **`android/`**（Capacitor 8 原生殼，`com.newaibo.app`，API 36 / Java 21）：僅封裝 Android 16 Edge-to-Edge、Keystore AES-256-GCM、觸覺回饋、HyperOS 3 保活引導、WorkManager 背景主動發話與分層唯讀情境感知插件。
 - **`src/native/`**（`<= 4` 檔、單檔 `<= 250` 行、總行數 `<= 650` 行）：原生橋接層與優雅降級封裝，確保非 Android 瀏覽器／GitHub Pages PWA 無痛相容。
+- **App 內更新**（主人 2026-12-29 授權）：只向本 repo 的 `latest-apk` 發布查詢與下載，核對 SHA-256、套件名與版本號；安裝一律由 Android 系統詢問主人，不靜默安裝。
 - **`src/ambient/`**（`<= 5` 檔、單檔 `<= 250` 行、總行數 `<= 900` 行）：本地情境收集、隱私 TTL 清理與行事曆忙碌靜默。感測器只決定「要不要安靜」，不產生任何句子。
 - **仍嚴格禁止**：TTS/STT、桌面懸浮視窗（`PetOverlay*`）、床墊睡眠感測器、修改 `src/core/` 前景對話路徑、以及在任何 Prompt 或外傳請求中包含 `[OS]` 標籤、原始經緯度、健康明細 JSON 或行事曆標題／內文。
 

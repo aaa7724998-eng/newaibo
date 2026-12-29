@@ -149,6 +149,13 @@
   <div id="settingsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <form id="settingsForm" class="modal">
       <h2 id="settingsTitle">連線與模型設定（BYOK）</h2>
+      <div id="updateCard" class="keepalive-card" hidden>
+        <div class="keepalive-title">更新 Aibo</div>
+        <div id="updateStatus" class="keepalive-sub" role="status">正在看有沒有新版本…</div>
+        <div class="keepalive-actions">
+          <button id="btnUpdate" type="button">檢查更新</button>
+        </div>
+      </div>
       <div class="privacy-note">
         隱私保證：API Key 僅儲存在你這台裝置的瀏覽器 <code>localStorage</code>，並由瀏覽器直接呼叫 LLM 端點，不會寫入 GitHub 或經過任何第三方伺服器。
       </div>
