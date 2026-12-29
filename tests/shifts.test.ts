@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { wornPhrases } from '../src/life/context.js';
-import { applyShift, formatFact, isShiftFact, parseFactLine, readShift } from '../src/life/facts.js';
+import { applyShift, describeToday, formatFact, isShiftFact, parseFactLine, readShift } from '../src/life/facts.js';
 
 const at = (m: number, d: number, h = 12) => new Date(2026, m - 1, d, h).getTime();
 const read = (text: string, ms = at(3, 1)) => readShift(text, ms)?.facts.map(formatFact) ?? null;
@@ -34,6 +34,19 @@ describe('shifts are counted, not guessed', () => {
     const own = parseFactLine('對方・下次放假：3/9', 'user', at(3, 4))!;
     expect(applyShift([own], readShift('這次上四天', at(3, 4))!.facts, at(3, 4)).filter((f) => f.key === '下次放假')).toEqual([own]);
     expect(applyShift([own], readShift('這次上四天', at(3, 12))!.facts, at(3, 12)).some((f) => f.value === '3/9')).toBe(false);
+  });
+});
+
+describe('today', () => {
+  const four = readShift('這次上四天', at(3, 1))!.facts;
+  it('is said outright: working, off, or unknown', () => {
+    expect(describeToday(four, at(3, 1))).toBe('今天對方在上班（第 1 天，共 4 天），還沒放假，3/5（週四）才開始放。');
+    expect(describeToday(four, at(3, 4, 23))).toContain('第 4 天');
+    expect(describeToday(four, at(3, 5))).toBe('今天對方放假。');
+    expect(describeToday(four, at(3, 6))).toBe('');
+    expect(describeToday(readShift('明天放假兩天', at(3, 1))!.facts, at(3, 3))).toBe('今天對方放假（第 2 天，共 2 天）。');
+    expect(describeToday(readShift('這次上三天', at(12, 30))!.facts, new Date(2027, 0, 1, 9).getTime())).toContain('第 3 天');
+    expect(describeToday([parseFactLine('對方・工作：早班', 'user', at(3, 1))!], at(3, 1))).toBe('');
   });
 });
 

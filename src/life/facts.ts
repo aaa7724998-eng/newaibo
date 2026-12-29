@@ -82,14 +82,12 @@ export function applyEditedFacts(current: LastingFact[], text: string, now: numb
 export function parseMonthDay(value: string): { month: number; day: number } | null {
   const m = /(?:\d{4}\s*[年/.-]\s*)?(?<!\d)(\d{1,2})\s*[月/.-]\s*(\d{1,2})(?!\d)/.exec(value);
   if (!m) return null;
-  const month = Number(m[1]);
-  const day = Number(m[2]);
+  const [month, day] = [Number(m[1]), Number(m[2])];
   return month >= 1 && month <= 12 && day >= 1 && day <= 31 ? { month, day } : null;
 }
 
 export function findBirthday(facts: LastingFact[]): { month: number; day: number } | null {
-  const fact = facts.find((f) => f.who === '對方' && f.key === '生日');
-  return fact ? parseMonthDay(fact.value) : null;
+  return parseMonthDay(facts.find((f) => f.who === '對方' && f.key === '生日')?.value ?? '');
 }
 
 /** Whole days from today to the closest occurrence of a month/day (negative = already passed). */
@@ -118,17 +116,29 @@ export function dropFinishedPlans(facts: LastingFact[], now: number): LastingFac
 
 /** Birthdays and anniversaries repeat each year; other dated facts matter only around their day. */
 export function describeSpecialDays(facts: LastingFact[], now: number): string[] {
-  const labels: Record<string, string> = { '-2': '前天', '-1': '昨天', '0': '今天', '1': '明天' };
   const out: string[] = [];
   for (const f of facts) {
     const date = parseMonthDay(f.value);
     if (!date) continue;
     const yearly = /生日|紀念/.test(f.key);
     if (!yearly && (now - f.at > EVENT_FRESH_MS || datesIn(f.value).length > 1)) continue;
-    const label = labels[String(daysUntil(date, now))];
+    const label = ['前天', '昨天', '今天', '明天'][daysUntil(date, now) + 2];
     if (label) out.push(`${label}是${f.who}的${f.key}${yearly ? '' : `（${f.value}）`}。`);
   }
   return out;
+}
+
+/** Working or off today, spelled out so she never has to compare dates herself; empty when unknown. */
+export function describeToday(facts: LastingFact[], now: number): string {
+  for (const f of facts.filter(isShiftFact)) {
+    const [first, last] = [datesIn(f.value)[0], datesIn(f.value).at(-1)!].map((d) => daysUntil(parseMonthDay(d) ?? { month: 0, day: 0 }, now));
+    const count = last > first ? `（第 ${1 - first} 天，共 ${last - first + 1} 天）` : '';
+    if (first > 0 || last < 0) continue;
+    if (f.key.includes('假')) return `今天對方放假${count}。`;
+    const off = facts.find((x) => isShiftFact(x) && x.key === '下次放假')?.value;
+    return `今天對方在上班${count}，還沒放假${off ? `，${off}才開始放` : ''}。`;
+  }
+  return '';
 }
 
 /** Everyday word pairs that say nothing about the topic. */

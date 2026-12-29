@@ -2,7 +2,7 @@ import type { AmbientSnapshot } from '../ambient/types.js';
 import type { ChatTurn } from '../core/types.js';
 import { dueCare, type Care } from './cares.js';
 import { recallMoments, type DiaryEntry } from './diary.js';
-import { describeSpecialDays, overlap, saidBefore, selectFacts, type LastingFact } from './facts.js';
+import { describeSpecialDays, describeToday, overlap, saidBefore, selectFacts, type LastingFact } from './facts.js';
 
 const SNAPSHOT_FRESH_MS = 3 * 3_600_000;
 
@@ -84,12 +84,14 @@ export function buildLifeContext(input: LifeContextInput): string {
   const fresh = (text: string) => !saidBefore(text, input.said ?? []);
   const facts = input.facts.filter((f) => f.who !== '我' || fresh(f.value));
   const moments = recallMoments(input.diary, input.userText).filter(fresh);
-  const special = describeSpecialDays(input.facts, input.now);
-  const resting = special.some((x) => /^今天.*放假/.test(x)) ? [] : restingWishes(input.facts, input.said ?? []);
+  const today = describeToday(input.facts, input.now);
+  const special = describeSpecialDays(input.facts, input.now).filter((x) => !today || !/^今天.*[班假]/.test(x));
+  const resting = today.startsWith('今天對方放假') ? [] : restingWishes(input.facts, input.said ?? []);
   const quiet = resting.some((w) => input.userText.includes(w)) ? [] : resting;
   const worn = wornPhrases(input.said ?? []).filter((w) => !resting.some((x) => w.includes(x)));
   const care = dueCare(input.cares, input.now);
   return [
+    today,
     traceOrigin(input.userText, input.history ?? []),
     ...special.slice(0, 2),
     selectFacts(facts, input.userText, input.now),
