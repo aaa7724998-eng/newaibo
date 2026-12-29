@@ -4,7 +4,12 @@ import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
 import { DEFAULT_PERSONA } from '../core/persona.js';
 import { hasMemories, shouldRestore } from '../life/backup.js';
 import { buildLifeContext } from '../life/context.js';
-import { addDiaryEntry, dateKey, freshThought, loadDiary, missingDiaryDates, saveDiary, writeDiaryEntry } from '../life/diary.js';
+import {
+  addCares, CARE_VALID_MS, dueCare, formatCare, loadCares, markDone, newCare, openCares, parseCareLine, saveCares, settleAfterReply, type Care,
+} from '../life/cares.js';
+import {
+  addDiaryEntry, dateKey, entriesWithoutMoments, findMoments, latestMoment, loadDiary, missingDiaryDates, saveDiary, writeDiaryEntry,
+} from '../life/diary.js';
 import {
   applyEditedFacts, describeSpecialDays, findBirthday, formatFact, loadFacts, mergeFacts, parseFactLine, saveFacts, selectFacts,
 } from '../life/facts.js';
@@ -13,7 +18,6 @@ import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS }
 import { createStageInteractions, DAILY_TREATS } from '../stage/interactions.js';
 import { createAmbientProactiveBridge } from '../ambient/bridge.js';
 import { createAmbientCollector } from '../ambient/collector.js';
-import { AMBIENT_SIGNAL_CATEGORIES } from '../ambient/summarizer.js';
 import type { OptionalAmbientLayer } from '../ambient/types.js';
 import { createAmbientBridge } from '../native/ambient-bridge.js';
 import { describeBackgroundRun } from '../native/background-status.js';
@@ -98,6 +102,7 @@ let settings: PwaSettings = loadSettings(storage);
 let history: PwaChatTurn[] = loadHistory(storage);
 let facts = loadFacts(storage);
 let diary = loadDiary(storage);
+let cares = loadCares(storage);
 let diaryBusy = false;
 let factsShown = facts;
 let lastBackup = '';
@@ -112,7 +117,7 @@ const initialHasHistory = history.length > 0;
 
 const SOURCE_LABELS: Record<string, string> = {
   idle: 'Idle Gap（動態靜默間隔）',
-  curiosity: 'Fresh Curiosity Thought（新鮮念頭）',
+  curiosity: '她惦記著的事',
   unfinished: 'Unfinished Thread（未完話題）',
 };
 
@@ -198,9 +203,20 @@ const proactive = createPwaProactiveController({
   hasApiKey: () => settings.apiKey.trim().length > 0,
   isUserInFlight: () => busy,
   getEpoch: () => activityEpoch,
+  cares: {
+    // While the two of you are talking, the matter belongs in her replies instead.
+    peekFresh: (now) => {
+      const last = history[history.length - 1];
+      if (last && now - Date.parse(last.timestamp) < 20 * 60_000) return null;
+      const care = dueCare(cares, now);
+      return care && { id: care.id, text: care.text, createdAt: care.createdAt, expiresAt: care.dueAt + CARE_VALID_MS };
+    },
+    markConsumed: (id, now) => setCares(markDone(cares, id, now)),
+  },
   getAmbientSilence: () => ambientProactiveRef?.getProactiveSilence() ?? { calendarBusy: false },
   onProactiveTurn: (event) => {
     history.push(event.turn);
+    setCares(settleAfterReply(cares, event.turn.content, Date.now()));
     lastTrace = event.trace;
     if (event.trace.notebookDiff.updated) {
       lastDiff = event.trace.notebookDiff;
@@ -222,11 +238,16 @@ const proactive = createPwaProactiveController({
 
 const ambientProactive = createAmbientProactiveBridge({
   collector: ambientCollector,
-  storage,
-  pushSensoryThought: (text, tag, ttl) => proactive.pushSensoryThought(text, tag, ttl),
   onChange: () => renderAmbientXrayCard(),
 });
 ambientProactiveRef = ambientProactive;
+
+function setCares(next: Care[]): void {
+  cares = next;
+  saveCares(storage, cares);
+  scheduleBackup();
+  renderLife();
+}
 
 function createSession(initialNotebook: string): CompanionSession {
   return createCompanionEngineWithOptions({
@@ -234,7 +255,7 @@ function createSession(initialNotebook: string): CompanionSession {
     initialHistory: history,
     clock: () => Date.now(),
     getContext: (userText) => buildLifeContext({
-      facts, diary, userText, now: Date.now(),
+      facts, diary, cares, userText, now: Date.now(),
       snapshot: ambientCollector.getState().latestSnapshot,
     }),
     lasting: {
@@ -246,6 +267,12 @@ function createSession(initialNotebook: string): CompanionSession {
         saveFacts(storage, facts);
         scheduleBackup();
         renderLife();
+      },
+      knownCares: () => openCares(cares, Date.now()).map(formatCare).join('\n'),
+      onCares: (lines) => {
+        const now = Date.now();
+        setCares(addCares(cares, lines.flatMap((l) => parseCareLine(l, now) ?? []), now));
+        void syncNativeProactive();
       },
     },
     llmConfig: {
@@ -389,23 +416,11 @@ function renderProactivePanel(): void {
   $('xProactive').textContent = lines.join('\n');
 }
 
-function fmtCooldown(ms: number): string {
-  if (ms <= 0) return '就緒';
-  const mins = Math.ceil(ms / 60_000);
-  if (mins >= 60) {
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    return m > 0 ? `${h}h${m}m` : `${h}h`;
-  }
-  return `${mins}m`;
-}
-
 function renderAmbientXrayCard(): void {
   const el = document.getElementById('xAmbient');
   if (!el) return;
   const diag = ambientProactive.getDiagnostics();
   const snap = diag.latestSnapshot;
-  const fw = diag.lastFirewall;
   const permStr = [
     `base=${diag.permissions.base}`,
     `weather=${diag.config.weatherEnabled ? diag.permissions.weather : `off(${diag.permissions.weather})`}`,
@@ -413,11 +428,11 @@ function renderAmbientXrayCard(): void {
     `calendar=${diag.config.calendarEnabled ? diag.permissions.calendar : `off(${diag.permissions.calendar})`}`,
   ].join(' · ');
 
-  const silenceLine = fw?.suppressProactive
-    ? fw.silenceReason === 'system-dnd'
+  const silenceLine = ambientProactive.getProactiveSilence().calendarBusy
+    ? '靜默閘門：行事曆忙碌中，她先不打擾'
+    : snap?.base.dndActive
       ? '靜默閘門：勿擾中，她仍會傳訊息，但不響也不震'
-      : `靜默閘門：已強制靜默（${fw.silenceReason} — ${fw.triggerDetail || ''}）`
-    : '靜默閘門：正常（無行事曆忙碌攔截）';
+      : '靜默閘門：正常（無行事曆忙碌攔截）';
 
   const summaryParts: string[] = [];
   if (snap) {
@@ -434,21 +449,10 @@ function renderAmbientXrayCard(): void {
     ? `本機快照摘要：${summaryParts.join(' · ')}（${fmtTime(snap.capturedAtMs)}，零座標/零標題）`
     : '本機快照摘要：尚無快照';
 
-  const cueLine = fw?.cue
-    ? `防火牆產出：「${fw.cue}」（類別：${fw.category} · ${fw.cue.length}/36字）`
-    : `防火牆產出：無顯著變化，不注入${fw?.skippedByCooldown?.length ? `（冷卻跳過：${fw.skippedByCooldown.join(', ')}）` : ''}`;
-
-  const cdLine = AMBIENT_SIGNAL_CATEGORIES
-    .map((cat) => `${cat}=${fmtCooldown(diag.cooldownRemainingMs[cat] ?? 0)}`)
-    .join(' · ');
-
   el.textContent = [
     `權限與開關：${permStr}`,
     silenceLine,
     summaryLine,
-    cueLine,
-    `類別冷卻：${cdLine}`,
-    `已推入念頭：${diag.queuedCueCount} 則`,
   ].join('\n');
 }
 
@@ -517,9 +521,11 @@ async function syncNativeProactive(): Promise<void> {
     reasoningEffort: settings.reasoningEffort,
     notebook: session.getNotebook(),
     recentTurnsJson: JSON.stringify(recent),
-    curiosityHint: ambientPatch.curiosityHint || freshThought(diary, Date.now()),
+    caresJson: JSON.stringify(openCares(cares, Date.now()).slice(0, 10).map((c) => ({
+      id: c.id, text: c.text, dueAt: c.dueAt, expiresAt: c.dueAt + CARE_VALID_MS,
+    }))),
     persona: DEFAULT_PERSONA,
-    lifeContext: selectFacts(facts, ''),
+    lifeContext: [selectFacts(facts, ''), latestMoment(diary) && `你們一起經歷過：${latestMoment(diary)}`].filter(Boolean).join('\n'),
     birthday: birthday ? `${birthday.month}/${birthday.day}` : '',
     calendarBusy: ambientPatch.calendarBusy,
     calendarEnabled: ambientPatch.calendarEnabled,
@@ -533,6 +539,8 @@ async function drainPendingNativeProactive(): Promise<void> {
   let nextId = Math.max(0, ...history.map((t) => t.proactive?.eventId ?? 0));
   for (const item of pending) {
     nextId += 1;
+    const now = Date.now();
+    setCares(settleAfterReply(item.careId ? markDone(cares, item.careId, now) : cares, item.content, now));
     session.noteAssistantTurn?.(item.content, item.createdAt);
     history.push({
       role: 'assistant',
@@ -547,6 +555,7 @@ async function drainPendingNativeProactive(): Promise<void> {
       },
     });
   }
+  history.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
   saveHistory(storage, history);
   const latest = pending[pending.length - 1];
   proactive.noteBackgroundMessages(pending.length, Date.parse(latest.createdAt) || Date.now());
@@ -644,6 +653,7 @@ async function handleSend(): Promise<void> {
       timestamp: new Date().toISOString(),
     });
     lastTrace = result.trace;
+    setCares(settleAfterReply(cares, result.reply, Date.now()));
     if (result.trace.notebookDiff.updated) {
       lastDiff = result.trace.notebookDiff;
       saveLastDiff(storage, lastDiff);
@@ -698,7 +708,7 @@ async function handleFlush(silent = false): Promise<void> {
   }
 }
 
-const memories = () => ({ notebook: session.getNotebook(), history, facts, diary });
+const memories = () => ({ notebook: session.getNotebook(), history, facts, diary, cares });
 
 /** Saves her memories by itself whenever they changed; the web version still exports by hand. */
 async function autoBackup(): Promise<void> {
@@ -744,6 +754,7 @@ function applyBackup(raw: string): ReturnType<typeof parseBackupJson> {
   history = parsed.history;
   if (parsed.facts) saveFacts(storage, (facts = parsed.facts));
   if (parsed.diary) saveDiary(storage, (diary = parsed.diary));
+  if (parsed.cares) saveCares(storage, (cares = parsed.cares));
   renderLife();
   session = createSession(parsed.notebook);
   lastTrace = null;
@@ -779,7 +790,8 @@ function renderLife(): void {
   for (const entry of [...diary].reverse()) {
     const item = document.createElement('article');
     item.className = 'diary-entry';
-    for (const [tag, text] of [['h3', entry.date], ['p', entry.text], ['small', entry.thought && `惦記：${entry.thought}`]]) {
+    const moments = (entry.moments ?? []).map((m) => ['small', `一起：${m}`]);
+    for (const [tag, text] of [['h3', entry.date], ['p', entry.text], ...moments]) {
       if (!text) continue;
       const el = document.createElement(tag);
       el.textContent = text;
@@ -787,19 +799,47 @@ function renderLife(): void {
     }
     list.appendChild(item);
   }
+  const mind = $('caresList');
+  mind.textContent = '';
+  const open = openCares(cares, Date.now());
+  if (open.length === 0) mind.textContent = '現在心裡沒有掛著什麼事。';
+  for (const care of open) {
+    const row = document.createElement('div');
+    row.className = 'care-row';
+    const label = document.createElement('span');
+    label.textContent = formatCare(care).replace('｜', '　');
+    const drop = document.createElement('button');
+    drop.type = 'button';
+    drop.textContent = '不用記了';
+    drop.addEventListener('click', () => {
+      setCares(markDone(cares, care.id, Date.now()));
+      void syncNativeProactive();
+    });
+    row.append(label, drop);
+    mind.appendChild(row);
+  }
 }
 
 /** Writes the days she has not written yet, then lets the latest thought become a reason to talk. */
 async function catchUpDiary(): Promise<void> {
   if (diaryBusy || !settings.apiKey.trim()) return;
   diaryBusy = true;
+  let latestThought = '';
   try {
     for (const date of missingDiaryDates(diary, history, Date.now())) {
       const entry = await writeDiaryEntry({
         date, history, entries: diary, notebook: session.getNotebook(), persona: DEFAULT_PERSONA,
-        llmConfig: { ...settings }, caller: callChatCompletion, now: Date.now(),
+        llmConfig: { ...settings }, caller: callChatCompletion, now: Date.now(), cares: cares.map(formatCare),
       });
       diary = addDiaryEntry(diary, entry);
+      latestThought = entry.thought;
+      saveDiary(storage, diary);
+      scheduleBackup();
+      renderLife();
+    }
+    for (const old of entriesWithoutMoments(diary, history).slice(-3)) {
+      const moments = await findMoments({ date: old.date, history, llmConfig: { ...settings }, caller: callChatCompletion });
+      diary = addDiaryEntry(diary, { ...old, moments });
       saveDiary(storage, diary);
       scheduleBackup();
       renderLife();
@@ -809,16 +849,18 @@ async function catchUpDiary(): Promise<void> {
   } finally {
     diaryBusy = false;
   }
-  offerReasonsToTalk();
+  offerReasonsToTalk(latestThought);
 }
 
-function offerReasonsToTalk(): void {
+/** Only the newest page leaves something on her mind; special days always do. */
+function offerReasonsToTalk(thought = ''): void {
   const now = Date.now();
-  const day = new Date(now).toDateString();
-  const thought = freshThought(diary, now);
-  if (thought) proactive.pushSensoryThought(thought, `diary-${day}`);
-  const special = describeSpecialDays(facts, now)[0];
-  if (special) proactive.pushSensoryThought(special, `day-${day}`);
+  const fresh = describeSpecialDays(facts, now)
+    // The phone greets the birthday by itself (AiboProactiveWorker); one greeting is enough.
+    .filter((line) => line.startsWith('今天') && !(native.isNative && line.includes('對方的生日')))
+    .map((line) => newCare(line, now, now));
+  if (thought) fresh.push(parseCareLine(thought, now) ?? newCare(thought, now, now));
+  if (fresh.length > 0) setCares(addCares(cares, fresh, now));
   void syncNativeProactive();
 }
 
@@ -1251,7 +1293,7 @@ const bindAmbientToggle = (input: HTMLInputElement, layer: OptionalAmbientLayer,
       else if (res.permission === 'denied' && !res.enabled) showToast(`${label}未獲授權，維持停用`);
       else {
         showToast(res.enabled ? `已啟用${label}` : `已停用${label}`);
-        await ambientProactive.refreshAndEvaluate({ force: false });
+        await ambientProactive.refresh({ force: false });
         void syncNativeProactive();
       }
       await refreshAmbientCard();
@@ -1265,14 +1307,14 @@ bindAmbientToggle(ambWeatherInput, 'weather', '環境天氣');
 bindAmbientToggle(ambHealthInput, 'health', '睡眠與步數');
 bindAmbientToggle(ambCalendarInput, 'calendar', '忙碌防打擾');
 $('btnAmbRefresh').addEventListener('click', async () => {
-  await ambientProactive.refreshAndEvaluate({ force: true });
+  await ambientProactive.refresh({ force: true });
   await refreshAmbientCard();
   void syncNativeProactive();
   showToast('已更新本機情境快照');
 });
 $('btnAmbClear').addEventListener('click', () => {
   ambientCollector.clearLocalData();
-  ambientProactive.clearCooldownsAndState();
+  renderAmbientXrayCard();
   void refreshAmbientCard();
   void syncNativeProactive();
   showToast('已清除本機 24h 情境紀錄');
@@ -1293,7 +1335,7 @@ native.onAppStateChange((isActive) => {
     room.refresh();
     live2d.resume();
     void drainPendingNativeProactive();
-    void ambientProactive.refreshAndEvaluate().then(() => {
+    void ambientProactive.refresh().then(() => {
       void catchUpDiary();
       void proactive.wakeAndCheck();
     });
@@ -1334,7 +1376,7 @@ async function bootstrapNativeState(): Promise<void> {
   updateHeaderStatus();
   renderHistory(initialHasHistory, false);
   await drainPendingNativeProactive();
-  await ambientProactive.refreshAndEvaluate();
+  await ambientProactive.refresh();
   await syncNativeProactive();
   void catchUpDiary();
   void autoBackup();
@@ -1347,7 +1389,7 @@ updateHeaderStatus();
 renderHistory(initialHasHistory, false);
 renderXray();
 proactive.start();
-void ambientProactive.refreshAndEvaluate();
+void ambientProactive.refresh();
 void bootstrapNativeState();
 if (!native.isNative) {
   void catchUpDiary();

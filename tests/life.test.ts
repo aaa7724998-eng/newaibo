@@ -3,7 +3,7 @@ import type { AmbientSnapshot } from '../src/ambient/types.js';
 import { createCompanionEngineWithOptions } from '../src/core/chat.js';
 import { splitLastingSection } from '../src/core/notebook.js';
 import { buildLifeContext, describeCare } from '../src/life/context.js';
-import { addDiaryEntry, freshThought, missingDiaryDates, writeDiaryEntry, type DiaryEntry } from '../src/life/diary.js';
+import { missingDiaryDates, writeDiaryEntry, type DiaryEntry } from '../src/life/diary.js';
 import {
   applyEditedFacts, describeSpecialDays, findBirthday, formatFact, loadFacts, mergeFacts, parseFactLine,
   parseMonthDay, saveFacts, SEED_FACTS, selectFacts, type FactSource, type LastingFact,
@@ -69,14 +69,14 @@ describe('lasting facts', () => {
     const session = createCompanionEngineWithOptions({
       llmConfig: { apiKey: 'x' },
       caller: async () => (++calls === 1 ? '記住了' : '## 我自己的近況與念頭\n想吃蛋糕。\n\n## 長久記住\n- 對方・生日：5/20'),
-      lasting: { known: () => '', now: () => at(5, 1), onLines: (l) => learned.push(...l) },
+      lasting: { known: () => '', now: () => at(5, 1), onLines: (l) => learned.push(...l), knownCares: () => '', onCares: () => {} },
     });
     await session.reply('我生日是 5/20');
     await session.flushNotebook();
     expect(calls).toBe(2);
     expect(learned).toEqual(['- 對方・生日：5/20']);
     expect(session.getNotebook()).not.toContain('5/20');
-    expect(splitLastingSection('```markdown\n筆記\n```')).toEqual({ notebook: '筆記', lines: [] });
+    expect(splitLastingSection('```markdown\n筆記\n```')).toEqual({ notebook: '筆記', lines: [], cares: [] });
   });
 });
 
@@ -102,9 +102,6 @@ describe('diary', () => {
     expect(written).toMatchObject({ text: '他今天悶悶的。', thought: '老闆後來怎麼說' });
     await writeDiaryEntry({ ...base, date: '2026-05-08', history, caller: async (_c, m) => { prompt = m[1].content; return '安靜。'; } });
     expect(prompt).toContain('這天沒有聊天');
-    const all = addDiaryEntry([], written);
-    expect(freshThought(all, at(5, 10))).toBe('老闆後來怎麼說');
-    expect(freshThought(all, at(5, 12))).toBe('');
   });
 });
 
@@ -122,7 +119,7 @@ describe('what she carries into a chat', () => {
   });
 
   it('puts the special day first', () => {
-    const text = buildLifeContext({ facts: [...SEED_FACTS, birthday], diary: [], snapshot: null, userText: '嗨', now: at(5, 20) });
+    const text = buildLifeContext({ facts: [...SEED_FACTS, birthday], diary: [], cares: [], snapshot: null, userText: '嗨', now: at(5, 20) });
     expect(text.startsWith('今天是對方的生日。')).toBe(true);
     expect(text).toContain('自己的意識');
   });

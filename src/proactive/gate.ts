@@ -6,8 +6,9 @@ export function resolveDefaultTimeZone(): string {
   catch { return 'UTC'; }
 }
 
+/** With nothing on her mind she waits for a long silence; an actual reason (curiosity) needs no wait here. */
 export const DEFAULT_PROACTIVE_CONFIG: ProactiveConfig = {
-  enabled: true, tickIntervalMs: 60_000, idleThresholdMs: 45 * 60_000,
+  enabled: true, tickIntervalMs: 60_000, idleThresholdMs: 4 * 3_600_000,
   cooldownMs: 30 * 60_000, silentCooldownMs: 10 * 60_000, jitterMs: 10 * 60_000,
   maxUnansweredStreak: 3, allowSilence: true, unansweredWaitMs: [0, 20 * 3_600_000, 72 * 3_600_000],
   quietHours: { enabled: true, startHour: 23, endHour: 8, timeZone: resolveDefaultTimeZone() },
@@ -75,7 +76,7 @@ export function evaluateProactiveGate(input: GateInput): GateDecision {
   const thought = input.curiosityThought;
   if (thought && (!thought.expiresAt || thought.expiresAt > now) && thought.text.trim()) {
     const hint = thought.text.trim();
-    return { allowed: true, source: 'curiosity', reason: `剛萌生的新鮮念頭：${hint.slice(0, 48)}`, hint, idleMinutes, curiosityId: thought.id };
+    return { allowed: true, source: 'curiosity', reason: `心裡想著的事：${hint.slice(0, 48)}`, hint, idleMinutes, curiosityId: thought.id };
   }
   const thread = detectUnfinishedThread(input.history, idleMs, config.unfinishedWindowMs);
   if (thread) return { allowed: true, source: 'unfinished', reason: `延續先前留白：${thread}`, hint: thread, idleMinutes };

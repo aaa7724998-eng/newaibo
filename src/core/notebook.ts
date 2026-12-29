@@ -8,11 +8,15 @@ export const SELF_SECTION_HEADER = '## 我自己的近況與念頭';
 export const OTHER_SECTION_HEADER = '## 關於對方與我們的默契';
 
 export const LASTING_SECTION_HEADER = '## 長久記住';
+export const CARE_SECTION_HEADER = '## 惦記';
 
 export interface LastingFactHooks {
   /** Facts already kept, so the model only reports new or changed ones. */
   known: () => string;
   onLines: (lines: string[]) => void;
+  /** Matters she already plans to bring up, and the new ones she just thought of. */
+  knownCares: () => string;
+  onCares: (lines: string[]) => void;
   now: () => number;
 }
 
@@ -26,6 +30,8 @@ export const DEFAULT_NOTEBOOK = [
 
 const CODE_FENCE_RE = /^```(?:markdown|md)?\s*\n?([\s\S]*?)\n?```$/i;
 const ISO_TIMESTAMP_RE = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?\b/g;
+/** Lasting facts live in their own list; copies here would crowd out what is new. */
+const FACT_COPY_RE = /^[ \t]*[-*•]?[ \t]*(?:對方|我們|我)・[^：:\n]{1,12}[：:].*$/gm;
 const BRACKET_DATE_RE = /\[\d{4}[-/]\d{2}[-/]\d{2}\]/g;
 
 /**
@@ -37,7 +43,7 @@ export function sanitizeNotebook(raw: string): string {
   if (fenced) {
     text = fenced[1].trim();
   }
-  text = text.replace(ISO_TIMESTAMP_RE, '').replace(BRACKET_DATE_RE, '');
+  text = text.replace(ISO_TIMESTAMP_RE, '').replace(BRACKET_DATE_RE, '').replace(FACT_COPY_RE, '');
   text = text
     .split(/\r?\n/)
     .map((line) => line.replace(/[ \t]+$/, ''))
@@ -61,20 +67,32 @@ function formatRecentTurns(turns: ChatTurn[]): string {
 
 function lastingInstructions(lasting: LastingFactHooks): string[] {
   const d = new Date(lasting.now());
+  const today = `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} 週${'日一二三四五六'[d.getDay()]} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
   return [
-    `- 筆記本寫完後，若對話裡出現值得長久記住的事，另起一段「${LASTING_SECTION_HEADER}」，每行一件，格式如「- 對方・生日：5/20」；沒有新的就省略這段。`,
-    '- 適合長久記住的：生日與重要日子、重要的人、過敏與忌口、彼此的約定、對方說要記住的事、即將到來的面試或旅行，以及「我」認真表達過的看法與理由（寫成「- 我・對某事的看法：…因為…」）。',
-    `- 開頭用「對方」「我」「我們」分清是誰的事；只記明確說出口的內容；日期一律寫成 月/日，今天是 ${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}。`,
-    `- 已經記住的（只在內容改變時用相同名稱重寫）：\n${lasting.known() || '（還沒有）'}`,
+    `- 現在是 ${today}。日期一律寫成 月/日。`,
+    '- 筆記本只放近況、心情和最近在聊的事；下面「已經記住的」另外保存著，筆記本就把空間留給新的事。對方親口說過的情況，照原意保留。',
+    `- 筆記本寫完後，若對話裡出現不太會變的事，另起一段「${LASTING_SECTION_HEADER}」，每行一件，格式「- 對方・生日：5/20」。開頭用「對方」「我」「我們」分清是誰的事；只記明確說出口的。適合的有：生日與重要日子、工作與作息、重要的人、過敏與忌口、對方要你記住的事；兩人說好的寫成「- 我們・某某約定：…」；你認真表達過的看法寫成「- 我・對某事的看法：…因為…」。`,
+    `- 若對話裡提到之後會發生、你到時候會想關心的事（班表、休假、面試、出門、身體不舒服），另起一段「${CARE_SECTION_HEADER}」，每行一件，格式「- 1/1 18:00｜問期末考順不順利」：前面是最適合開口的日期時間，後面像寫給自己的備忘，20 字內。`,
+    '- 這兩段沒有新的就省略。',
+    `- 已經記住的（內容改變時才用相同名稱重寫）：\n${lasting.known() || '（還沒有）'}`,
+    `- 已經惦記著的：\n${lasting.knownCares() || '（還沒有）'}`,
   ];
 }
 
-export function splitLastingSection(raw: string): { notebook: string; lines: string[] } {
-  const text = raw.replace(/^```.*$/gm, '').trim();
-  const at = text.indexOf(LASTING_SECTION_HEADER);
-  if (at < 0) return { notebook: text, lines: [] };
-  const lines = text.slice(at + LASTING_SECTION_HEADER.length).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  return { notebook: text.slice(0, at).trim(), lines };
+/** Separates the notebook from the lists the model appended after it, in whatever order they came. */
+export function splitLastingSection(raw: string): { notebook: string; lines: string[]; cares: string[] } {
+  const out = { notebook: [] as string[], lines: [] as string[], cares: [] as string[] };
+  let into: keyof typeof out = 'notebook';
+  for (const line of raw.replace(/^```.*$/gm, '').trim().split(/\r?\n/)) {
+    if (line.startsWith(LASTING_SECTION_HEADER)) into = 'lines';
+    else if (line.startsWith(CARE_SECTION_HEADER)) into = 'cares';
+    else {
+      if (line.startsWith('## ')) into = 'notebook';
+      out[into].push(line);
+    }
+  }
+  const tidy = (list: string[]) => list.map((l) => l.trim()).filter(Boolean);
+  return { notebook: out.notebook.join('\n').trim(), lines: tidy(out.lines), cares: tidy(out.cares) };
 }
 
 /**
@@ -127,8 +145,9 @@ export async function refineNotebook(
   };
   const raw = await caller(refineConfig, messages);
   if (!lasting) return sanitizeNotebook(raw);
-  const { notebook, lines } = splitLastingSection(raw);
+  const { notebook, lines, cares } = splitLastingSection(raw);
   if (lines.length > 0) lasting.onLines(lines);
+  if (cares.length > 0) lasting.onCares(cares);
   return notebook ? sanitizeNotebook(notebook) : sanitizeNotebook(oldNotebook);
 }
 

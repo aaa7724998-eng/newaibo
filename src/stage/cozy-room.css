@@ -660,7 +660,7 @@ section.card pre {
   padding: 8px 10px;
 }
 .field { display: flex; flex-direction: column; gap: 5px; }
-.field label { font-size: 12px; color: var(--room-ink-muted); }
+.field label, .field-title { font-size: 12px; color: var(--room-ink-muted); }
 .field input, .field select, .field textarea {
   background: color-mix(in srgb, var(--room-glass-bg) 85%, transparent);
   color: var(--room-ink);
@@ -995,3 +995,6 @@ body[data-room-atmosphere='night'] .room-side-orbs {
 .diary-entry h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--room-ink-muted); }
 .diary-entry p, .diary-empty { margin: 0; font-size: 14px; line-height: 1.75; white-space: pre-wrap; }
 .diary-entry small { display: block; margin-top: 4px; font-size: 12px; color: var(--room-ink-muted); }
+.cares-list { display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.6; }
+.care-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.care-row button { flex-shrink: 0; font-size: 12px; padding: 5px 9px; }

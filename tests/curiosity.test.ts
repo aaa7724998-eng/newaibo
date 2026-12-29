@@ -7,7 +7,6 @@ import { DEFAULT_NOTEBOOK } from '../src/core/notebook.js';
 import { createCuriosityManager } from '../src/curiosity/manager.js';
 import {
   cleanFeedText,
-  createEndogenousProducer,
   createPublicFeedProducer,
   parseFeedXml,
 } from '../src/curiosity/producers.js';
@@ -107,18 +106,6 @@ describe('curiosity queue: TTL, fingerprint dedup, topicTag cooldown & persisten
 });
 
 describe('curiosity producers & graceful fallback', () => {
-  it('generates endogenous items from notebook + clock with zero network calls', async () => {
-    const producer = createEndogenousProducer();
-    const items = await producer.produce({
-      now: makeLocalTime(19, 30, 22),
-      notebook: '## 我自己的近況與念頭\n最近常喝熱玄米茶，晚上喜歡聽獨立樂團。\n',
-      timeZone: 'Asia/Taipei',
-    });
-    expect(items.length).toBeGreaterThanOrEqual(2);
-    expect(items.every((it) => it.sourceKind === 'endogenous' && it.text.length > 0)).toBe(true);
-    expect(items.some((it) => it.topicTag === 'nb-drink' || it.topicTag === 'nb-music')).toBe(true);
-  });
-
   it('parses RSS 2.0 & Atom XML, strips HTML, decodes entities, and degrades cleanly on timeout/error', async () => {
     const rss = `
       <rss><channel>
@@ -143,7 +130,7 @@ describe('curiosity producers & graceful fallback', () => {
     });
     expect(await failingFeed.produce({ now: Date.now(), notebook: DEFAULT_NOTEBOOK })).toEqual([]);
 
-    // Manager gracefully falls back to endogenous when feed fails
+    // Nothing is made up to fill the gap when the feed fails
     const now = makeLocalTime(14, 0, 22);
     const mgr = createCuriosityManager({
       getNotebook: () => '## 我自己的近況與念頭\n今天有點想吃拉麵',
@@ -152,9 +139,8 @@ describe('curiosity producers & graceful fallback', () => {
       now: () => now,
     });
     const status = await mgr.refresh(true);
-    expect(status.queueSize).toBeGreaterThan(0);
-    expect(status.nextSourceKind).toBe('endogenous');
-    expect(status.lastRefreshSource).toBe('endogenous');
+    expect(status.queueSize).toBe(0);
+    expect(status.lastRefreshSource).toBe('none');
   });
 
   it('triggers proactive source="curiosity" via scheduler and keeps foreground session.reply() at 1 LLM call with 0 tools', async () => {

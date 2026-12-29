@@ -22,7 +22,7 @@ function makeLocalTime(hour: number, minute = 0): number {
 describe('proactive Layer-1 hard gate (0 Token)', () => {
   const baseInput = () => ({
     now: makeLocalTime(14, 0),
-    config: { ...DEFAULT_PROACTIVE_CONFIG, quietHours: { startHour: 23, endHour: 8 } },
+    config: { ...DEFAULT_PROACTIVE_CONFIG, idleThresholdMs: 45 * 60_000, quietHours: { startHour: 23, endHour: 8 } },
     activeSseClients: 1,
     userInFlight: false,
     unansweredStreak: 0,
@@ -56,7 +56,7 @@ describe('proactive Layer-1 hard gate (0 Token)', () => {
     const streak2 = evaluateProactiveGate({
       ...baseInput(),
       unansweredStreak: 1,
-      config: { ...DEFAULT_PROACTIVE_CONFIG, maxUnansweredStreak: 2 },
+      config: { ...DEFAULT_PROACTIVE_CONFIG, idleThresholdMs: 45 * 60_000, maxUnansweredStreak: 2 },
     });
     expect(streak2.allowed).toBe(true);
 

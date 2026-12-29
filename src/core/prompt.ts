@@ -17,7 +17,7 @@ export interface PromptExtras {
 }
 
 const GAP_NOTE_MS = 6 * 3_600_000;
-const EXTRAS_MAX_CHARS = 260;
+const EXTRAS_MAX_CHARS = 380;
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
 function periodOf(hour: number): string {
@@ -149,7 +149,7 @@ export function buildIdlePrompt(
 
   let cue: string;
   if (opts.source === 'curiosity') {
-    cue = `（剛才安靜了${durationLabel}，你心裡突然冒出一個好奇或好玩的小念頭：${hint || '剛剛閃過的一個小點子'}。像桌寵在旁邊靈機一動隨口嘟囔一樣，輕鬆自然地跟對方分享這個念頭，一兩句就好。）`;
+    cue = `（剛才安靜了${durationLabel}，你心裡惦記著一件事：${hint || '剛剛閃過的一個小點子'}。這是寫給自己的備忘，換成你此刻會說的話，自然地跟對方提起，一兩句就好。）`;
   } else if (opts.source === 'unfinished') {
     cue = `（剛才安靜了${durationLabel}，你想到前面聊天還留著一點沒說完的餘韻：${hint || '剛才那段還沒聊完的話題'}。順著先前的脈絡隨口補一句自己的小想法，像熟人隔一陣子突然想起來輕輕接話。）`;
   } else {

@@ -20,7 +20,11 @@ data class BgGateInput(
     val isTest: Boolean = false,
     val calendarBusy: Boolean = false,
     val birthdayGreetingDue: Boolean = false,
+    val hasCare: Boolean = false,
 )
+
+/** Something she wants to bring up, synced from src/life/cares.ts. */
+data class BgCare(val id: String, val text: String)
 
 data class BgGateDecision(
     val allowed: Boolean,
@@ -34,6 +38,10 @@ data class BgGateDecision(
 object AiboProactiveRules {
     const val SILENT_TOKEN = "[[SILENT]]"
     const val MAX_SYSTEM_PROMPT_CHARS = 1200
+    /** Shortest pause before she writes about something that is actually on her mind. */
+    const val REASON_IDLE_MS = 45 * 60_000L
+    /** After choosing silence she lets it rest instead of reconsidering every half hour. */
+    const val SILENT_REST_MS = 2 * 3_600_000L
 
     private val osBlockRegex = Regex("\\[OS][\\s\\S]*?\\[/OS]", RegexOption.IGNORE_CASE)
     private val osTagRegex = Regex("\\[/?OS]", RegexOption.IGNORE_CASE)
@@ -84,8 +92,11 @@ object AiboProactiveRules {
                 return BgGateDecision(false, "cooldown")
             }
             val idleMs = (input.nowMs - input.lastActivityAtMs).coerceAtLeast(0L)
-            if (idleMs < input.idleThresholdMs) {
+            if (idleMs < minOf(REASON_IDLE_MS, input.idleThresholdMs)) {
                 return BgGateDecision(false, "not-idle-yet")
+            }
+            if (!input.hasCare && !input.birthdayGreetingDue && idleMs < input.idleThresholdMs) {
+                return BgGateDecision(false, "nothing-on-mind")
             }
             if (isStaleSlot(input.slot, input.currentHour, false)) {
                 return BgGateDecision(false, "stale-slot")
@@ -95,6 +106,26 @@ object AiboProactiveRules {
 
         // Test trigger bypasses timing/streak/idle/stale guards while respecting missing API key.
         return if (input.hasApiKey) BgGateDecision(true, null) else BgGateDecision(false, "no-api-key")
+    }
+
+    /** The most recent matter whose time has come and has not passed. */
+    fun pickDueCare(caresJson: String, nowMs: Long): BgCare? {
+        val cares = try { JSONArray(caresJson) } catch (_: Exception) { return null }
+        return (0 until cares.length())
+            .mapNotNull { cares.optJSONObject(it) }
+            .filter { it.optString("text").isNotBlank() && nowMs in it.optLong("dueAt") until it.optLong("expiresAt") }
+            .maxByOrNull { it.optLong("dueAt") }
+            ?.let { BgCare(it.optString("id"), it.optString("text")) }
+    }
+
+    fun withoutCare(caresJson: String, id: String): String {
+        val cares = try { JSONArray(caresJson) } catch (_: Exception) { return "[]" }
+        val left = JSONArray()
+        for (i in 0 until cares.length()) {
+            val care = cares.optJSONObject(i) ?: continue
+            if (care.optString("id") != id) left.put(care)
+        }
+        return left.toString()
     }
 
     /** Mirrors DEFAULT_PROACTIVE_CONFIG.unansweredWaitMs in src/proactive/gate.ts. */
@@ -135,7 +166,7 @@ object AiboProactiveRules {
     fun buildBackgroundMessages(
         notebook: String,
         recentTurnsJson: String,
-        curiosityHint: String,
+        careText: String,
         hour: Int,
         allowSilence: Boolean = true,
         persona: String = "",
@@ -153,7 +184,7 @@ object AiboProactiveRules {
         }
 
         val cleanNotebook = notebook.trim().take(450)
-        val cleanHint = curiosityHint.trim().take(120)
+        val cleanCare = careText.trim().take(120)
         val silenceLine = if (allowSilence) {
             "如果現在覺得安靜陪著就好，可以直接只回覆 $SILENT_TOKEN。"
         } else {
@@ -168,12 +199,12 @@ object AiboProactiveRules {
             append("\n\n## 此刻\n現在大約是${dateLabel}${period}。")
             if (gap.isNotEmpty()) append("距離上次說話${gap}。")
             if (birthdayToday) append("今天是對方的生日，你一直放在心上。")
-            if (lifeContext.isNotBlank()) append("\n${lifeContext.trim().take(150)}")
+            if (lifeContext.isNotBlank()) append("\n${lifeContext.trim().take(200)}")
         }
         val tail = buildString {
-            if (cleanHint.isNotEmpty()) {
-                append("\n\n你心裡剛閃過的小念頭：")
-                append(cleanHint)
+            if (cleanCare.isNotEmpty()) {
+                append("\n\n你心裡惦記著一件事（寫給自己的備忘，換成你此刻會說的話）：")
+                append(cleanCare)
             }
             append("\n\n主動傳一則 10 到 32 字的台灣繁體中文口語短訊，直接輸出正文。")
             append(if (birthdayToday) "這次由你先開口祝對方生日快樂。" else silenceLine)

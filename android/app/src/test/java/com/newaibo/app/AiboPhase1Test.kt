@@ -155,7 +155,7 @@ class AiboPhase1Test {
         val msgs = AiboProactiveRules.buildBackgroundMessages(
             notebook = "喜歡無糖綠茶，晚上常追劇。",
             recentTurnsJson = """[{"role":"user","content":"今天開會好累"},{"role":"assistant","content":"辛苦了耶"}]""",
-            curiosityHint = "想起你之前說喜歡無糖茶",
+            careText = "想起你之前說喜歡無糖茶",
             hour = 20,
             allowSilence = true,
         )

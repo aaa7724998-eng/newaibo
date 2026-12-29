@@ -14,6 +14,7 @@ const SKIP_REASONS: Record<string, string> = {
   'unanswered-streak': '已經傳了幾則，在等你回',
   cooldown: '離上一則還不夠久，先不吵你',
   'not-idle-yet': '你們才剛聊完不久',
+  'nothing-on-mind': '心裡沒有特別惦記的事，先不吵你',
   'stale-slot': '這個時間不適合打擾',
   'llm-error': '連不上 AI，沒寫成',
   silent: '她想了想，決定先安靜',

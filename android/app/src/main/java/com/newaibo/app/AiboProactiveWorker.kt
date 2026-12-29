@@ -65,6 +65,9 @@ class AiboProactiveWorker(
         )
         val birthdayGreetingDue = birthdayToday && prefs.getInt("birthdayGreetedYear", 0) != today.year
 
+        val caresJson = prefs.getString("caresJson", "[]") ?: "[]"
+        val care = if (birthdayGreetingDue || isTest) null else AiboProactiveRules.pickDueCare(caresJson, nowMs)
+
         val gate = AiboProactiveRules.evaluateBackgroundGate(
             BgGateInput(
                 enabled = prefs.getBoolean("proactiveEnabled", true),
@@ -78,18 +81,18 @@ class AiboProactiveWorker(
                 nowMs = nowMs,
                 nextAllowedAtMs = prefs.getLong("nextAllowedAt", 0L),
                 lastActivityAtMs = prefs.getLong("lastActivityAt", nowMs),
-                idleThresholdMs = prefs.getLong("idleThresholdMs", 45 * 60_000L),
+                idleThresholdMs = prefs.getLong("idleThresholdMs", 4 * 3_600_000L),
                 slot = slot,
                 isTest = isTest,
                 calendarBusy = calendarBusy,
                 birthdayGreetingDue = birthdayGreetingDue,
+                hasCare = care != null,
             )
         )
 
         if (!gate.allowed) {
             if (isTest && gate.skipReason == "no-api-key") {
                 val sample = "（測試推播）Aibo 已經準備好囉，填入 API Key 就會自己傳訊息給你。"
-                appendPendingMessage(prefs, sample, "idle", "HyperOS 3 通知通道測試", nowMs)
                 postNotification("Aibo 測試通知", sample, dndActive)
                 prefs.edit()
                     .putLong("lastRunAt", nowMs)
@@ -109,13 +112,12 @@ class AiboProactiveWorker(
         val reasoningEffort = prefs.getString("reasoningEffort", "none") ?: "none"
         val notebook = prefs.getString("notebook", "") ?: ""
         val recentTurnsJson = prefs.getString("recentTurnsJson", "[]") ?: "[]"
-        val curiosityHint = prefs.getString("curiosityHint", "") ?: ""
         val allowSilence = prefs.getBoolean("allowSilence", true)
 
         val messages = AiboProactiveRules.buildBackgroundMessages(
             notebook = notebook,
             recentTurnsJson = recentTurnsJson,
-            curiosityHint = curiosityHint,
+            careText = care?.text ?: "",
             hour = hour,
             allowSilence = if (isTest) false else allowSilence,
             persona = prefs.getString("persona", "") ?: "",
@@ -146,7 +148,7 @@ class AiboProactiveWorker(
                 .putLong("lastRunAt", nowMs)
                 .putString("lastSkipReason", "silent")
                 .putString("lastSilentAt", Instant.ofEpochMilli(nowMs).toString())
-                .putLong("nextAllowedAt", nowMs + 10 * 60_000L)
+                .putLong("nextAllowedAt", nowMs + AiboProactiveRules.SILENT_REST_MS)
                 .apply()
             return Result.success()
         }
@@ -160,9 +162,12 @@ class AiboProactiveWorker(
             return Result.success()
         }
 
-        val source = if (curiosityHint.isNotBlank()) "curiosity" else "idle"
-        val reason = if (isTest) "手動背景推播測試" else "背景排程主動問候"
-        appendPendingMessage(prefs, cleaned, source, reason, nowMs)
+        // A test push only proves notifications arrive; it is not something she said to you.
+        if (!isTest) {
+            val source = if (care != null) "curiosity" else "idle"
+            val reason = if (care != null) "心裡想著的事：${care.text}" else "背景排程主動問候"
+            appendPendingMessage(prefs, cleaned, source, reason, nowMs, care?.id ?: "")
+        }
 
         val prevStreak = prefs.getInt("unansweredStreak", 0)
         prefs.edit()
@@ -179,7 +184,7 @@ class AiboProactiveWorker(
             )
             .apply {
                 if (!isTest) {
-                    putString("curiosityHint", "")
+                    if (care != null) putString("caresJson", AiboProactiveRules.withoutCare(caresJson, care.id))
                     putString("recentTurnsJson", appendRecentTurn(recentTurnsJson, cleaned))
                     if (birthdayGreetingDue) putInt("birthdayGreetedYear", today.year)
                 }
@@ -249,6 +254,7 @@ class AiboProactiveWorker(
         source: String,
         reason: String,
         timestampMs: Long,
+        careId: String,
     ) {
         val existing = try {
             JSONArray(prefs.getString("pendingMessagesJson", "[]") ?: "[]")
@@ -259,6 +265,7 @@ class AiboProactiveWorker(
             .put("content", content)
             .put("source", source)
             .put("reason", reason)
+            .put("careId", careId)
             .put("createdAt", Instant.ofEpochMilli(timestampMs).toString())
         existing.put(entry)
 

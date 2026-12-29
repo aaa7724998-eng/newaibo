@@ -26,6 +26,7 @@ export interface PendingProactiveMessage {
   source: 'idle' | 'curiosity' | 'unfinished';
   reason: string;
   createdAt: string;
+  careId?: string;
 }
 
 export interface BackgroundSyncPayload {
@@ -44,7 +45,8 @@ export interface BackgroundSyncPayload {
   reasoningEffort: string;
   notebook: string;
   recentTurnsJson: string;
-  curiosityHint?: string;
+  /** JSON list of {id,text,dueAt,expiresAt}: what she may bring up while the app is closed. */
+  caresJson?: string;
   /** The same persona used in chat, so the one who writes is the one who talks. */
   persona?: string;
   lifeContext?: string;
@@ -202,6 +204,7 @@ export function createNativeBridge(deps: NativeBridgeDeps = {}): NativeBridge {
             content: m.content.trim(),
             source: normalizeSource(m.source),
             reason: typeof m.reason === 'string' ? m.reason : '背景排程主動問候',
+            ...(m.careId ? { careId: m.careId } : {}),
             createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
           }));
       }, []);

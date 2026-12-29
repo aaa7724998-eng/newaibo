@@ -1,6 +1,7 @@
 import { DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK, sanitizeNotebook } from '../core/notebook.js';
 import type { ChatTurn, NotebookDiff, TurnTrace } from '../core/types.js';
+import { sanitizeCares, type Care } from '../life/cares.js';
 import { sanitizeDiary, type DiaryEntry } from '../life/diary.js';
 import { sanitizeFacts, type LastingFact } from '../life/facts.js';
 import { DEFAULT_PROACTIVE_CONFIG, normalizeHour, resolveDefaultTimeZone } from '../proactive/gate.js';
@@ -49,6 +50,7 @@ export interface PwaBackupPayload {
   history: PwaChatTurn[];
   facts?: LastingFact[];
   diary?: DiaryEntry[];
+  cares?: Care[];
 }
 
 export const STORAGE_KEYS = {
@@ -297,7 +299,7 @@ export function saveLastDiff(storage: StorageLike, diff: NotebookDiff | null): v
  * Exports notebook and conversation history as JSON.
  * Strictly omits API key and connection settings so backups are safe to share or archive.
  */
-export function exportBackupJson(data: Pick<PwaBackupPayload, 'notebook' | 'history' | 'facts' | 'diary'>): string {
+export function exportBackupJson(data: Pick<PwaBackupPayload, 'notebook' | 'history' | 'facts' | 'diary' | 'cares'>): string {
   const payload: PwaBackupPayload = {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -305,11 +307,12 @@ export function exportBackupJson(data: Pick<PwaBackupPayload, 'notebook' | 'hist
     history: sanitizeHistory(data.history),
     ...(data.facts ? { facts: sanitizeFacts(data.facts) } : {}),
     ...(data.diary ? { diary: sanitizeDiary(data.diary) } : {}),
+    ...(data.cares ? { cares: sanitizeCares(data.cares) } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
 
-export function parseBackupJson(raw: string): Pick<PwaBackupPayload, 'notebook' | 'history' | 'facts' | 'diary'> {
+export function parseBackupJson(raw: string): Pick<PwaBackupPayload, 'notebook' | 'history' | 'facts' | 'diary' | 'cares'> {
   const parsed = JSON.parse(raw) as Partial<PwaBackupPayload>;
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('備份格式不正確：預期為 JSON 物件。');
@@ -322,5 +325,6 @@ export function parseBackupJson(raw: string): Pick<PwaBackupPayload, 'notebook' 
     history: sanitizeHistory(parsed.history),
     ...(parsed.facts ? { facts: sanitizeFacts(parsed.facts) } : {}),
     ...(parsed.diary ? { diary: sanitizeDiary(parsed.diary) } : {}),
+    ...(parsed.cares ? { cares: sanitizeCares(parsed.cares) } : {}),
   };
 }

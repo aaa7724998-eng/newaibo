@@ -22,9 +22,9 @@ export const NATIVE_MAX_TOTAL_LINES = 650;
 export const AMBIENT_MAX_FILES = 5;
 export const AMBIENT_MAX_LINES_PER_FILE = 250;
 export const AMBIENT_MAX_TOTAL_LINES = 900;
-export const LIFE_MAX_FILES = 4;
+export const LIFE_MAX_FILES = 5;
 export const LIFE_MAX_LINES_PER_FILE = 250;
-export const LIFE_MAX_TOTAL_LINES = 500;
+export const LIFE_MAX_TOTAL_LINES = 650;
 export const NOTEBOOK_MAX_CHARS = 450;
 export const SYSTEM_PROMPT_MAX_CHARS = 1200;
 export const REQUIRED_SCENARIO_COUNT = 6;
@@ -193,7 +193,7 @@ export function checkAmbientBudget(ambientDir) {
 }
 
 /**
- * Checks src/life/ (lasting facts, diary, care) file count and line budgets.
+ * Checks src/life/ (lasting facts, diary, cares) file count and line budgets.
  * @param {string} lifeDir
  */
 export function checkLifeBudget(lifeDir) {

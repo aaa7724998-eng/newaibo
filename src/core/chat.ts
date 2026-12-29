@@ -172,7 +172,10 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
 
     noteAssistantTurn(content: string, timestamp: string): void {
       const clean = content.trim();
-      if (clean) history.push({ role: 'assistant', content: clean, timestamp });
+      if (!clean) return;
+      // It may have been sent before things already said here: keep the order it really happened in.
+      const later = history.findIndex((t) => Date.parse(t.timestamp) > Date.parse(timestamp));
+      history.splice(later < 0 ? history.length : later, 0, { role: 'assistant', content: clean, timestamp });
     },
 
     async initiateFromIdle(idleOpts: IdleTriggerOptions = {}): Promise<ReplyResult> {

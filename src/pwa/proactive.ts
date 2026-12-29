@@ -65,6 +65,8 @@ export interface PwaProactiveControllerOptions {
   onProactiveTurn: (event: ProactiveSseEvent) => void;
   onStatusChange?: (status: ProactiveStateSnapshot) => void;
   curiositySource?: CuriositySource;
+  /** What is on her mind; always comes before passing stimuli such as being petted. */
+  cares?: CuriositySource;
   incidentRecorder?: IncidentRecorder;
   getAmbientSilence?: () => { calendarBusy?: boolean };
   lifecycle?: PwaLifecycleTarget;
@@ -110,6 +112,14 @@ export function createPwaProactiveController(
     now: nowFn,
   }));
 
+  const mind: CuriositySource = {
+    peekFresh: (now) => opts.cares?.peekFresh(now) ?? activeCuriosity.peekFresh(now),
+    markConsumed: (id, now) => {
+      opts.cares?.markConsumed?.(id, now);
+      activeCuriosity.markConsumed?.(id, now);
+    },
+  };
+
   const persistStatus = (status: ProactiveStateSnapshot) => {
     saveProactiveStorage(opts.storage, {
       enabled: status.enabled,
@@ -140,7 +150,7 @@ export function createPwaProactiveController(
       lastTickAt: persisted.lastTickAt,
       lastSilentAt: persisted.lastSilentAt,
     },
-    curiositySource: activeCuriosity,
+    curiositySource: mind,
     incidentRecorder: opts.incidentRecorder,
     getAmbientSilence: opts.getAmbientSilence,
     now: nowFn,

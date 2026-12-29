@@ -116,7 +116,7 @@ describe('unanswered messages space out instead of stopping', () => {
     let now = at(20, 10);
     const { session } = engine({ now });
     const scheduler = createProactiveScheduler({
-      config: { jitterMs: 0, quietHours: { enabled: false } },
+      config: { jitterMs: 0, idleThresholdMs: 45 * 60_000, quietHours: { enabled: false } },
       initialState: { lastActivityAt: now - 2 * HOUR },
       getSession: () => session, getHistory: () => [], getActiveSseClients: () => 1,
       isUserInFlight: () => false, getEpoch: () => 0, now: () => now, random: () => 0,

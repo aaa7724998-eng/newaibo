@@ -40,7 +40,7 @@ class AiboProactivePlugin : Plugin() {
         val reasoningEffort = call.getString("reasoningEffort", "none") ?: "none"
         val notebook = call.getString("notebook", "") ?: ""
         val recentTurnsJson = call.getString("recentTurnsJson", "[]") ?: "[]"
-        val curiosityHint = call.getString("curiosityHint", "") ?: ""
+        val caresJson = call.getString("caresJson", "[]") ?: "[]"
         val persona = call.getString("persona", "") ?: ""
         val lifeContext = call.getString("lifeContext", "") ?: ""
         val birthday = call.getString("birthday", "") ?: ""
@@ -63,9 +63,9 @@ class AiboProactivePlugin : Plugin() {
             .putString("reasoningEffort", reasoningEffort)
             .putString("notebook", notebook.take(450))
             .putString("recentTurnsJson", recentTurnsJson)
-            .putString("curiosityHint", curiosityHint.take(120))
+            .putString("caresJson", caresJson)
             .putString("persona", persona.take(900))
-            .putString("lifeContext", lifeContext.take(150))
+            .putString("lifeContext", lifeContext.take(200))
             .putString("birthday", birthday.take(5))
             .putBoolean("calendarBusy", calendarBusy)
             .putBoolean("calendarEnabled", calendarEnabled)
@@ -108,6 +108,7 @@ class AiboProactivePlugin : Plugin() {
                         .put("source", obj.optString("source", "idle"))
                         .put("reason", obj.optString("reason", ""))
                         .put("createdAt", obj.optString("createdAt", ""))
+                        .put("careId", obj.optString("careId", ""))
                 )
             }
         } catch (_: Exception) {

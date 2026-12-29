@@ -1,4 +1,4 @@
-import { createEndogenousProducer, createPublicFeedProducer, DEFAULT_FEED_CONFIG } from './producers.js';
+import { createPublicFeedProducer, DEFAULT_FEED_CONFIG } from './producers.js';
 import { createCuriosityQueue, createMemoryCuriosityStore, normalizeFingerprint } from './queue.js';
 import type {
   CuriosityFeedConfig,
@@ -16,7 +16,6 @@ export interface CuriosityManagerOptions {
   getNotebook: () => string;
   getTimeZone?: () => string | undefined;
   feedConfig?: Partial<CuriosityFeedConfig>;
-  endogenousProducer?: StimulusProducer;
   feedProducer?: StimulusProducer;
   fetchFn?: typeof fetch;
   topicCooldownMs?: number;
@@ -39,7 +38,6 @@ export function createCuriosityManager(opts: CuriosityManagerOptions): Curiosity
     maxItems: opts.maxItems,
     topicCooldownMs: opts.topicCooldownMs,
   });
-  const endogenousProducer = opts.endogenousProducer ?? createEndogenousProducer({ ttlMs: feedConfig.ttlMs });
   const feedProducer = opts.feedProducer ?? createPublicFeedProducer({ getConfig: () => feedConfig, fetchFn: opts.fetchFn });
 
   let lastRefreshAt: number | null = null;
@@ -60,25 +58,13 @@ export function createCuriosityManager(opts: CuriosityManagerOptions): Curiosity
 
   async function doRefresh(now: number): Promise<CuriosityStatusSnapshot> {
     const ctx = { now, notebook: opts.getNotebook(), timeZone: opts.getTimeZone?.() };
-    let added = 0;
     lastError = null;
     lastRefreshSource = 'none';
 
     if (feedConfig.enabled && feedConfig.urls.length > 0) {
       try {
         const feedItems = await feedProducer.produce(ctx);
-        added = queue.enqueue(feedItems, now);
-        if (added > 0) lastRefreshSource = 'feed';
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
-      }
-    }
-
-    if (added === 0) {
-      try {
-        const endoItems = await endogenousProducer.produce(ctx);
-        const endoAdded = queue.enqueue(endoItems, now);
-        if (endoAdded > 0) lastRefreshSource = 'endogenous';
+        if (queue.enqueue(feedItems, now) > 0) lastRefreshSource = 'feed';
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
       }

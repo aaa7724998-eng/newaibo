@@ -46,7 +46,10 @@ export function mergeFacts(current: LastingFact[], incoming: LastingFact[]): Las
       continue;
     }
     const old = next[idx];
-    if (old.value === fact.value || (old.source !== 'learned' && fact.source === 'learned')) continue;
+    if (old.value === fact.value) continue;
+    // Rewording what she already knows is not a change of mind.
+    if (fact.source === 'learned' && old.value.length > 12 && overlap(old.value, fact.value) > 0.8) continue;
+    if (old.source !== 'learned' && fact.source === 'learned') continue;
     next[idx] = { ...fact, past: [old.value, ...(old.past ?? [])].slice(0, 5) };
   }
   while (next.length > MAX_FACTS) {
@@ -113,9 +116,20 @@ export function describeSpecialDays(facts: LastingFact[], now: number): string[]
   return out;
 }
 
-function bigrams(text: string): Set<string> {
+/** Everyday word pairs that say nothing about the topic. */
+const FILLER = new Set('今天明天昨天早上晚上下午中午一起對方我們什麼怎麼可以真的覺得有點一個這個那個時候現在之前'.match(/../g));
+
+export function bigrams(text: string): Set<string> {
   const clean = text.replace(/[\s\p{P}\p{S}]/gu, '');
-  return new Set(Array.from({ length: Math.max(0, clean.length - 1) }, (_, i) => clean.slice(i, i + 2)));
+  const pairs = Array.from({ length: Math.max(0, clean.length - 1) }, (_, i) => clean.slice(i, i + 2));
+  return new Set(pairs.filter((p) => !FILLER.has(p)));
+}
+
+/** 0 to 1: how much of the shorter text is also in the other one. */
+export function overlap(a: string, b: string): number {
+  const [x, y] = [bigrams(a), bigrams(b)];
+  const smaller = Math.min(x.size, y.size);
+  return smaller === 0 ? 0 : [...x].filter((p) => y.has(p)).length / smaller;
 }
 
 /** The first promise and the birthday always stay; others surface only when the talk touches them. */
