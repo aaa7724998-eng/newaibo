@@ -77,6 +77,8 @@ export interface DiaryInput {
   entries: DiaryEntry[];
   /** Matters she already has on her mind or recently raised. */
   cares?: string[];
+  /** What she did by herself that day. */
+  herDay?: string;
   llmConfig: LlmRoleConfig;
   caller: LlmCaller;
   now: number;
@@ -91,7 +93,7 @@ export async function writeDiaryEntry(input: DiaryInput): Promise<DiaryEntry> {
     '現在是你獨處寫私人小日記的時間。',
     '- 用第一人稱寫 60 到 150 字，寫你自己的感受、念頭與看法，像寫給自己看的隨手字。',
     '- 兩人之間的事、天氣和外面的狀況，只取材自當天對話裡真的出現過的內容。',
-    '- 沒聊天的日子就寫獨處的心情或正在想的一件事，平淡也很好。',
+    '- 沒聊天的日子就寫你自己那天做的事，平淡也很好。',
     '- 選跟前幾篇不同的切入點與開頭；若對某件事的看法有了變化，寫下為什麼。',
     '- 日記寫完後另起一行寫「惦記：」：一件你之後想關心或想問對方的新鮮事，像寫給自己的備忘，30 字內。有明確日子就寫成「惦記：1/1 18:00｜問連假過得如何」。想不到新的就寫「惦記：無」。',
     `- 再另起一行。${MOMENT_RULE}；沒有就省略。`,
@@ -100,6 +102,7 @@ export async function writeDiaryEntry(input: DiaryInput): Promise<DiaryEntry> {
   const user = [
     `日期：${input.date}`,
     '', '當天的對話', talk.length ? numbered(talk) : '（這天沒有聊天）',
+    '', '你自己那天過的日子', input.herDay || '（沒什麼特別的）',
     '', '你的活筆記本', input.notebook,
     '', '已經惦記著或最近說過的事（這次換一件）', input.cares?.length ? input.cares.join('\n') : '（沒有）',
     '', '前幾篇日記', recent.length ? recent.join('\n') : '（這是第一篇）',
@@ -113,20 +116,6 @@ export async function writeDiaryEntry(input: DiaryInput): Promise<DiaryEntry> {
   const text = raw.replace(THOUGHT_RE, '').replace(MOMENT_RE, '').replace(/```\w*/g, '').trim().slice(0, 400);
   if (!text) throw new Error('Diary came back empty.');
   return { date: input.date, text, thought, moments, createdAt: input.now };
-}
-
-/** Older pages were written before moments existed; the days still in the conversation can be recovered. */
-export function entriesWithoutMoments(entries: DiaryEntry[], history: ChatTurn[]): DiaryEntry[] {
-  return entries.filter((e) => e.moments === undefined && turnsOf(history, e.date).length > 0);
-}
-
-export async function findMoments(input: Pick<DiaryInput, 'date' | 'history' | 'llmConfig' | 'caller'>): Promise<string[]> {
-  const talk = turnsOf(input.history, input.date);
-  const raw = await input.caller({ ...input.llmConfig, temperature: 0.3 }, [
-    { role: 'system', content: `你是 Aibo，正在回想和對方共度的一天。${MOMENT_RULE}。只輸出這幾行；沒有就輸出「一起：無」。` },
-    { role: 'user', content: numbered(talk) },
-  ]);
-  return readMoments(raw, talk);
 }
 
 const labelled = (e: DiaryEntry, moment: string) => `${Number(e.date.slice(5, 7))}/${Number(e.date.slice(8))} ${moment}`;
@@ -152,19 +141,5 @@ export function latestMoment(entries: DiaryEntry[]): string {
 export function addDiaryEntry(entries: DiaryEntry[], entry: DiaryEntry): DiaryEntry[] {
   return [...entries.filter((e) => e.date !== entry.date), entry]
     .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(-MAX_DIARY_ENTRIES);
-}
-
-export function sanitizeDiary(raw: unknown): DiaryEntry[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((e): e is DiaryEntry => Boolean(e) && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && typeof e.text === 'string')
-    .map((e) => ({
-      date: e.date,
-      text: e.text,
-      thought: typeof e.thought === 'string' ? e.thought : '',
-      ...(Array.isArray(e.moments) ? { moments: e.moments.filter((m) => typeof m === 'string').slice(0, 2) } : {}),
-      createdAt: typeof e.createdAt === 'number' ? e.createdAt : 0,
-    }))
     .slice(-MAX_DIARY_ENTRIES);
 }

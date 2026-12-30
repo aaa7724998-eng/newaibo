@@ -1,7 +1,7 @@
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
-import type { StorageLike } from '../pwa/storage.js';
-import type { DiaryEntry } from './diary.js';
-import type { LastingFact } from './facts.js';
+import type { StorageLike } from './storage.js';
+import type { DiaryEntry } from '../life/diary.js';
+import type { LastingFact } from '../life/facts.js';
 
 export interface Memories {
   notebook: string;

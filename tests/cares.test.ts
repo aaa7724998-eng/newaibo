@@ -3,12 +3,12 @@ import { createCompanionEngineWithOptions } from '../src/core/chat.js';
 import { sanitizeNotebook, splitLastingSection } from '../src/core/notebook.js';
 import { DEFAULT_PERSONA } from '../src/core/persona.js';
 import {
-  addCares, CARE_VALID_MS, dueCare, formatCare, markDone, newCare, openCares, parseCareLine, sanitizeCares, settleAfterReply,
+  addCares, CARE_VALID_MS, dueCare, formatCare, markDone, newCare, openCares, parseCareLine, settleAfterReply,
 } from '../src/life/cares.js';
 import { buildLifeContext } from '../src/life/context.js';
-import { entriesWithoutMoments, findMoments, recallMoments, writeDiaryEntry, type DiaryEntry } from '../src/life/diary.js';
+import { recallMoments, writeDiaryEntry } from '../src/life/diary.js';
 import { mergeFacts, parseFactLine } from '../src/life/facts.js';
-import { exportBackupJson, parseBackupJson } from '../src/pwa/storage.js';
+import { exportBackupJson, parseBackupJson, sanitizeCares } from '../src/pwa/storage.js';
 
 const HOUR = 3_600_000;
 const at = (m: number, d: number, h = 12, y = 2026) => new Date(y, m - 1, d, h).getTime();
@@ -90,7 +90,6 @@ describe('what is on her mind', () => {
 describe('shared moments', () => {
   const turn = (content: string, d: number) => ({ role: 'user' as const, content, timestamp: new Date(at(12, d, 20)).toISOString() });
   const base = { persona: DEFAULT_PERSONA, notebook: '', entries: [], llmConfig: { apiKey: 'x', baseUrl: '', model: 'm' }, now: at(12, 28) };
-  const page = (moments?: string[]): DiaryEntry => ({ date: '2026-12-27', text: '…', thought: '', createdAt: 0, ...(moments ? { moments } : {}) });
 
   it('are copied from the conversation, and come back only when the talk touches them', async () => {
     const history = [turn('我們去看流星吧', 27), { ...turn('好啊！我要許一個很大很大的願望。', 27), role: 'assistant' as const }, turn('晚安', 27)];
@@ -108,14 +107,6 @@ describe('shared moments', () => {
   it('claims nothing shared on a day without talk', async () => {
     const entry = await writeDiaryEntry({ ...base, date: '2026-12-26', history: [], caller: async () => '安靜。\n一起：去看海' });
     expect(entry.moments).toEqual([]);
-  });
-
-  it('recovers them for older pages whose conversation is still here, once', async () => {
-    const history = [turn('一起看流星吧', 27)];
-    expect(entriesWithoutMoments([page()], history)).toHaveLength(1);
-    expect(entriesWithoutMoments([page([])], history)).toEqual([]);
-    expect(entriesWithoutMoments([page()], [])).toEqual([]);
-    expect(await findMoments({ date: '2026-12-27', history, llmConfig: base.llmConfig, caller: async () => '一起：無' })).toEqual([]);
   });
 });
 

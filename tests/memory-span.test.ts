@@ -21,14 +21,16 @@ describe('remembering today', () => {
     expect(built.messages.slice(1).map((m) => m.content)).toEqual(['晚安', '（3/1 深夜）明天放假', '（3/3 上午，隔了約 1 天）好累']);
   });
 
-  it('gives the background notes the dates too, and can go back over earlier talk once', async () => {
+  it('gives the background notes the dates too', async () => {
     let seen = '';
     const session = createCompanionEngineWithOptions({
-      llmConfig: { apiKey: 'x' }, rereadTurns: 60,
-      initialHistory: [turn('這次要出差三天', at(3, 1)), ...Array.from({ length: 10 }, (_, i) => turn(`閒聊${i}`, at(3, 2) + i))],
-      caller: async (_c, m) => { seen = m[1].content; return '## 我自己的近況與念頭\n好奇。'; },
+      llmConfig: { apiKey: 'x' },
+      clock: () => at(3, 2),
+      initialHistory: [turn('這次要出差三天', at(3, 1)), turn('閒聊', at(3, 2))],
+      caller: async (_c, m) => { seen = m[1]?.content ?? ''; return '## 我自己的近況與念頭\n好奇。'; },
       lasting: { known: () => '', now: () => at(3, 2), onLines: () => {}, knownCares: () => '', onCares: () => {} },
     });
+    await session.reply('嗨');
     await session.flushNotebook();
     expect(seen).toContain('【3/1 週日】\n對方：這次要出差三天');
     expect(seen.match(/【3\/2/g)).toHaveLength(1);

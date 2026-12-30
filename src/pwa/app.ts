@@ -3,14 +3,15 @@ import { callChatCompletion, DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../cor
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
 import { DEFAULT_PERSONA } from '../core/persona.js';
 import { SLIDING_WINDOW_MESSAGES } from '../core/prompt.js';
-import { hasMemories, shouldRestore } from '../life/backup.js';
+import { hasMemories, shouldRestore } from './backup.js';
 import { buildLifeContext } from '../life/context.js';
 import {
   addCares, CARE_VALID_MS, dueCare, formatCare, markDone, newCare, openCares, parseCareLine, settleAfterReply, type Care,
 } from '../life/cares.js';
 import {
-  addDiaryEntry, dateKey, entriesWithoutMoments, findMoments, latestMoment, missingDiaryDates, writeDiaryEntry,
+  addDiaryEntry, dateKey, latestMoment, missingDiaryDates, writeDiaryEntry,
 } from '../life/diary.js';
+import { planHerDay } from '../life/her-day.js';
 import {
   applyEditedFacts, applyShift, describeSpecialDays, findBirthday, formatFact, isShiftFact, dropFinishedPlans, mergeFacts, parseFactLine, readShift, saidBefore, selectFacts, tidyNotebook,
 } from '../life/facts.js';
@@ -44,6 +45,8 @@ import {
   loadDiary,
   saveDiary,
   loadFacts,
+  loadHerDays,
+  saveHerDays,
   saveFacts,
   loadSettings,
   parseBackupJson,
@@ -110,6 +113,7 @@ let settings: PwaSettings = loadSettings(storage);
 let history: PwaChatTurn[] = loadHistory(storage);
 let facts = loadFacts(storage);
 let diary = loadDiary(storage);
+let herDays = loadHerDays(storage);
 let cares = loadCares(storage);
 let diaryBusy = false;
 let factsShown = facts;
@@ -257,11 +261,6 @@ function setCares(next: Care[]): void {
   renderLife();
 }
 
-/** How well she has gone back over earlier conversations; raised when a better way of remembering arrives. */
-const RECOLLECTED_KEY = 'newaibo.v1.recollected';
-const RECOLLECTED = '2';
-const REREAD_TURNS = 60;
-
 const herRecentLines = () => history.slice(-SLIDING_WINDOW_MESSAGES).filter((t) => t.role === 'assistant').map((t) => t.content);
 
 const SHIFT_CARE_RE = /班|假/;
@@ -287,11 +286,10 @@ function noteShift(text: string, at: number): void {
 function createSession(initialNotebook: string): CompanionSession {
   return createCompanionEngineWithOptions({
     initialNotebook: tidyNotebook(initialNotebook, facts),
-    rereadTurns: storage.getItem(RECOLLECTED_KEY) ? undefined : Math.min(REREAD_TURNS, history.length),
     initialHistory: history,
     clock: () => Date.now(),
     getContext: (userText) => buildLifeContext({
-      facts, diary, cares: cares.map(withWish), userText, now: Date.now(), said: herRecentLines(), history,
+      facts, diary, cares: cares.map(withWish), userText, now: Date.now(), said: herRecentLines(), history, herDays,
       snapshot: ambientCollector.getState().latestSnapshot,
     }),
     lasting: {
@@ -902,11 +900,28 @@ async function catchUpDiary(): Promise<void> {
   if (diaryBusy || !settings.apiKey.trim()) return;
   diaryBusy = true;
   let latestThought = '';
+  const today = dateKey(Date.now());
+  const llm = { llmConfig: { ...settings }, caller: callChatCompletion };
+  // Her own day comes first; without one, the diary is still written.
+  try {
+    if (!herDays.some((d) => d.date === today)) {
+      const { day, tastes } = await planHerDay({ date: today, days: herDays, facts, notebook: session.getNotebook(), now: Date.now(), ...llm });
+      herDays = [...herDays, day].slice(-3);
+      saveHerDays(storage, herDays);
+      facts = mergeFacts(facts, tastes);
+      saveFacts(storage, facts);
+      scheduleBackup();
+      renderLife();
+    }
+  } catch {
+    // Tried again next time the app opens.
+  }
   try {
     for (const date of missingDiaryDates(diary, history, Date.now())) {
       const entry = await writeDiaryEntry({
         date, history, entries: diary, notebook: session.getNotebook(), persona: DEFAULT_PERSONA,
-        llmConfig: { ...settings }, caller: callChatCompletion, now: Date.now(), cares: cares.map(formatCare),
+        now: Date.now(), cares: cares.map(formatCare), ...llm,
+        herDay: Object.values(herDays.find((d) => d.date === date)?.parts ?? {}).join('；'),
       });
       diary = addDiaryEntry(diary, entry);
       latestThought = entry.thought;
@@ -914,22 +929,6 @@ async function catchUpDiary(): Promise<void> {
       scheduleBackup();
       renderLife();
     }
-    const recollecting = storage.getItem(RECOLLECTED_KEY) !== RECOLLECTED;
-    if (recollecting) for (const t of history) if (t.role === 'user') noteShift(t.content, Date.parse(t.timestamp));
-    if (recollecting && history.length > 0) {
-      const diff = await session.flushNotebook();
-      if (diff.reason?.startsWith('refine-error')) throw new Error(diff.reason);
-      saveNotebook(storage, session.getNotebook());
-    }
-    const pages = recollecting ? diary.map(({ moments: _old, ...page }) => page) : diary;
-    for (const old of entriesWithoutMoments(pages, history).slice(-5)) {
-      const moments = await findMoments({ date: old.date, history, llmConfig: { ...settings }, caller: callChatCompletion });
-      diary = addDiaryEntry(diary, { ...old, moments });
-      saveDiary(storage, diary);
-      scheduleBackup();
-      renderLife();
-    }
-    if (recollecting) storage.setItem(RECOLLECTED_KEY, RECOLLECTED);
   } catch {
     // Offline or out of quota: the missing days are tried again next time the app opens.
   } finally {
@@ -945,7 +944,10 @@ function offerReasonsToTalk(thought = ''): void {
     // The phone greets the birthday by itself (AiboProactiveWorker); one greeting is enough.
     .filter((line) => line.startsWith('今天') && !line.includes('放假') && !line.includes('上班') && !(native.isNative && line.includes('對方的生日')))
     .map((line) => newCare(line, now, now));
-  if (thought && !saidBefore(thought, herRecentLines())) fresh.push(parseCareLine(thought, now) ?? newCare(thought, now, now));
+  // A thought for a set day waits for that day, however often it came up before.
+  const dated = parseCareLine(thought || (diary.at(-1)?.thought ?? ''), now);
+  if (dated) fresh.push(dated);
+  else if (thought && !saidBefore(thought, herRecentLines())) fresh.push(newCare(thought, now, now));
   if (fresh.length > 0) setCares(addCares(cares, fresh, now));
   void syncNativeProactive();
 }

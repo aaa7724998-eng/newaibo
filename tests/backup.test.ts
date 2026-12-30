@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_NOTEBOOK } from '../src/core/notebook.js';
-import { hasMemories, shouldRestore, type Memories } from '../src/life/backup.js';
+import { hasMemories, shouldRestore, type Memories } from '../src/pwa/backup.js';
 import { SEED_FACTS } from '../src/life/facts.js';
 import { createNativeBridge } from '../src/native/bridge.js';
 

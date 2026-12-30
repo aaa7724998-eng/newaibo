@@ -16,7 +16,7 @@ export const CARE_VALID_MS = 48 * 3_600_000;
 const DAY = 86_400_000;
 const HORIZON_MS = 31 * DAY;
 const MEMORY_MS = 14 * DAY;
-const MAX_CARES = 40;
+export const MAX_CARES = 40;
 /** Two phrasings of the same matter share at least this much. */
 const SAME_MATTER = 0.34;
 /** When it was in her mind for this very reply, a looser echo already means she raised it. */
@@ -88,17 +88,4 @@ export function settleAfterReply(cares: Care[], reply: string, now: number): Car
 export function formatCare(care: Care): string {
   const d = new Date(care.dueAt);
   return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}｜${care.text}`;
-}
-
-export function sanitizeCares(raw: unknown): Care[] {
-  if (!Array.isArray(raw)) return [];
-  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-  return raw
-    .filter((c): c is Care => Boolean(c) && typeof c.id === 'string' && typeof c.text === 'string' && num(c.dueAt) && num(c.createdAt))
-    .map((c) => ({
-      id: c.id, text: c.text.slice(0, 60), dueAt: c.dueAt, createdAt: c.createdAt,
-      ...(num(c.offeredAt) ? { offeredAt: c.offeredAt } : {}),
-      ...(num(c.doneAt) ? { doneAt: c.doneAt } : {}),
-    }))
-    .slice(-MAX_CARES);
 }

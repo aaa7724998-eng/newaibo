@@ -1,9 +1,10 @@
 import { DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../core/llm.js';
 import { DEFAULT_NOTEBOOK, sanitizeNotebook } from '../core/notebook.js';
 import type { ChatTurn, NotebookDiff, TurnTrace } from '../core/types.js';
-import { CARES_STORAGE_KEY, sanitizeCares, type Care } from '../life/cares.js';
-import { DIARY_STORAGE_KEY, sanitizeDiary, type DiaryEntry } from '../life/diary.js';
-import { FACTS_STORAGE_KEY, sanitizeFacts, SEED_FACTS, type LastingFact } from '../life/facts.js';
+import { CARES_STORAGE_KEY, MAX_CARES, type Care } from '../life/cares.js';
+import { DIARY_STORAGE_KEY, MAX_DIARY_ENTRIES, type DiaryEntry } from '../life/diary.js';
+import { HER_DAYS_KEY, type HerDay } from '../life/her-day.js';
+import { FACTS_STORAGE_KEY, parseFactLine, SEED_FACTS, type FactSource, type LastingFact } from '../life/facts.js';
 import { DEFAULT_PROACTIVE_CONFIG, normalizeHour, resolveDefaultTimeZone } from '../proactive/gate.js';
 import type { ProactiveMetadata, ProactivePersistedRuntime } from '../proactive/types.js';
 
@@ -329,6 +330,49 @@ export function parseBackupJson(raw: string): Pick<PwaBackupPayload, 'notebook' 
   };
 }
 
+export function sanitizeCares(raw: unknown): Care[] {
+  if (!Array.isArray(raw)) return [];
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  return raw
+    .filter((c): c is Care => Boolean(c) && typeof c.id === 'string' && typeof c.text === 'string' && num(c.dueAt) && num(c.createdAt))
+    .map((c) => ({
+      id: c.id, text: c.text.slice(0, 60), dueAt: c.dueAt, createdAt: c.createdAt,
+      ...(num(c.offeredAt) ? { offeredAt: c.offeredAt } : {}),
+      ...(num(c.doneAt) ? { doneAt: c.doneAt } : {}),
+    }))
+    .slice(-MAX_CARES);
+}
+
+export function sanitizeDiary(raw: unknown): DiaryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((e): e is DiaryEntry => Boolean(e) && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && typeof e.text === 'string')
+    .map((e) => ({
+      date: e.date,
+      text: e.text,
+      thought: typeof e.thought === 'string' ? e.thought : '',
+      ...(Array.isArray(e.moments) ? { moments: e.moments.filter((m) => typeof m === 'string').slice(0, 2) } : {}),
+      createdAt: typeof e.createdAt === 'number' ? e.createdAt : 0,
+    }))
+    .slice(-MAX_DIARY_ENTRIES);
+}
+
+export function sanitizeFacts(raw: unknown): LastingFact[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((x: Partial<LastingFact> | null) => {
+    if (!x || typeof x.key !== 'string' || typeof x.value !== 'string') return [];
+    const source: FactSource = x.source === 'user' || x.source === 'seed' ? x.source : 'learned';
+    const fact = parseFactLine(`${x.who}・${x.key}：${x.value}`, source, typeof x.at === 'number' ? x.at : 0);
+    if (!fact) return [];
+    const past = Array.isArray(x.past) ? x.past.filter((p) => typeof p === 'string').slice(0, 5) : [];
+    return [past.length ? { ...fact, past } : fact];
+  });
+}
+
+export const sanitizeHerDays = (raw: unknown): HerDay[] => (Array.isArray(raw) ? raw : [])
+  .filter((d): d is HerDay => typeof d?.date === 'string' && Boolean(d.parts) && Object.values(d.parts).every((p) => typeof p === 'string'))
+  .slice(-3);
+
 function loadList<T>(storage: StorageLike, key: string, sanitize: (raw: unknown) => T[], fallback: T[] = []): T[] {
   try {
     const raw = storage.getItem(key);
@@ -343,6 +387,9 @@ export const loadFacts = (storage: StorageLike): LastingFact[] =>
 export const loadDiary = (storage: StorageLike): DiaryEntry[] => loadList(storage, DIARY_STORAGE_KEY, sanitizeDiary);
 export const loadCares = (storage: StorageLike): Care[] => loadList(storage, CARES_STORAGE_KEY, sanitizeCares);
 
+export const loadHerDays = (storage: StorageLike): HerDay[] => loadList(storage, HER_DAYS_KEY, sanitizeHerDays);
+
+export const saveHerDays = (storage: StorageLike, days: HerDay[]): void => storage.setItem(HER_DAYS_KEY, JSON.stringify(days));
 export const saveFacts = (storage: StorageLike, facts: LastingFact[]): void => storage.setItem(FACTS_STORAGE_KEY, JSON.stringify(facts));
 export const saveDiary = (storage: StorageLike, diary: DiaryEntry[]): void => storage.setItem(DIARY_STORAGE_KEY, JSON.stringify(diary));
 export const saveCares = (storage: StorageLike, cares: Care[]): void => storage.setItem(CARES_STORAGE_KEY, JSON.stringify(cares));

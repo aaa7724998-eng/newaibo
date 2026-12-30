@@ -24,7 +24,7 @@ const PLAN_AHEAD_DAYS = 14;
 const PLAN_KEPT_DAYS = 7;
 /** A notebook line this close to a kept fact says nothing new. */
 const REPEATED = 0.4;
-const KEEP_RE = /生日|紀念|過敏|約定|家人|名字|稱呼|看法|立場/;
+const KEEP_RE = /生日|紀念|過敏|約定|家人|名字|稱呼|看法|立場|喜歡|迷上/;
 
 /** The oldest wish in this project: the owner wants her to have a mind of her own. */
 export const SEED_FACTS: LastingFact[] = [
@@ -192,18 +192,6 @@ export function selectFacts(facts: LastingFact[], userText: string, now: number,
     used += line.length + 1;
   }
   return lines.join('\n');
-}
-
-export function sanitizeFacts(raw: unknown): LastingFact[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((x: Partial<LastingFact> | null) => {
-    if (!x || typeof x.key !== 'string' || typeof x.value !== 'string') return [];
-    const source: FactSource = x.source === 'user' || x.source === 'seed' ? x.source : 'learned';
-    const fact = parseFactLine(`${x.who}・${x.key}：${x.value}`, source, typeof x.at === 'number' ? x.at : 0);
-    if (!fact) return [];
-    const past = Array.isArray(x.past) ? x.past.filter((p) => typeof p === 'string').slice(0, 5) : [];
-    return [past.length ? { ...fact, past } : fact];
-  });
 }
 
 const COUNT = '(\\d{1,2}|[一二兩三四五六七八九十])\\s*天';
