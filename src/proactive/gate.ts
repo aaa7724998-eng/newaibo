@@ -6,11 +6,20 @@ export function resolveDefaultTimeZone(): string {
   catch { return 'UTC'; }
 }
 
+const HOUR = 3_600_000;
+/** How eager she is, chosen by the owner: the silence before she writes, and the wait after each unanswered message. */
+export const PROACTIVE_PACES = {
+  sometimes: { idleThresholdMs: 4 * HOUR, unansweredWaitMs: [0, 20 * HOUR, 72 * HOUR], maxUnansweredStreak: 3 },
+  often: { idleThresholdMs: 2 * HOUR, unansweredWaitMs: [0, 3 * HOUR, 6 * HOUR, 20 * HOUR], maxUnansweredStreak: 5 },
+  clingy: { idleThresholdMs: HOUR, unansweredWaitMs: [0, 1.5 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR], maxUnansweredStreak: 8 },
+} satisfies Record<string, Partial<ProactiveConfig>>;
+export type ProactivePace = keyof typeof PROACTIVE_PACES;
+
 /** With nothing on her mind she waits for a long silence; an actual reason (curiosity) needs no wait here. */
 export const DEFAULT_PROACTIVE_CONFIG: ProactiveConfig = {
-  enabled: true, tickIntervalMs: 60_000, idleThresholdMs: 4 * 3_600_000,
+  ...PROACTIVE_PACES.often, enabled: true, tickIntervalMs: 60_000,
   cooldownMs: 30 * 60_000, silentCooldownMs: 10 * 60_000, jitterMs: 10 * 60_000,
-  maxUnansweredStreak: 3, allowSilence: true, unansweredWaitMs: [0, 20 * 3_600_000, 72 * 3_600_000],
+  allowSilence: true,
   quietHours: { enabled: true, startHour: 23, endHour: 8, timeZone: resolveDefaultTimeZone() },
   backoffBaseMs: 2_000, backoffMaxMs: 300_000, unfinishedWindowMs: 10 * 60_000,
 };

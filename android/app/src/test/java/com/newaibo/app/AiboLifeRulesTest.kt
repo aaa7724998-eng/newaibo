@@ -32,8 +32,21 @@ class AiboLifeRulesTest {
 
     @Test
     fun spacesOutUnansweredMessages() {
-        assertEquals(20 * 3_600_000L, AiboProactiveRules.cooldownAfterSendMs(1))
-        assertEquals(72 * 3_600_000L, AiboProactiveRules.cooldownAfterSendMs(2))
+        assertEquals(3 * 3_600_000L, AiboProactiveRules.cooldownAfterSendMs(1))
+        assertEquals(20 * 3_600_000L, AiboProactiveRules.cooldownAfterSendMs(9))
+        assertEquals(5_400_000L, AiboProactiveRules.cooldownAfterSendMs(1, "[0,5400000,7200000]"))
+        assertEquals(7_200_000L, AiboProactiveRules.cooldownAfterSendMs(4, "[0,5400000,7200000]"))
+        assertEquals(1_800_000L, AiboProactiveRules.cooldownAfterSendMs(1, "[0]"))
+    }
+
+    @Test
+    fun dayNoteFollowsTheClockAndTheDate() {
+        val notes = "{\"2026-03-02\":{\"today\":\"今天對方放假。\",\"hers\":[[8,\"早餐草莓吐司\"],[13,\"下午拼拼圖\"]]}}"
+        assertEquals("今天對方放假。\n你自己正在過的一天：早餐草莓吐司。", AiboProactiveRules.dayNote(notes, "2026-03-02", 10))
+        assertTrue(AiboProactiveRules.dayNote(notes, "2026-03-02", 22).contains("拼圖"))
+        assertEquals("今天對方放假。", AiboProactiveRules.dayNote(notes, "2026-03-02", 7))
+        assertEquals("", AiboProactiveRules.dayNote(notes, "2026-03-03", 10))
+        assertEquals("", AiboProactiveRules.dayNote("壞掉", "2026-03-02", 10))
     }
 
     @Test

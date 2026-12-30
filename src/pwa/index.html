@@ -185,6 +185,14 @@
       </div>
       <div class="proactive-settings-box">
         <label class="toggle-row"><input id="cfgProactiveEnabled" type="checkbox" checked />啟用主動發話排程</label>
+        <div class="field">
+          <label for="cfgPace">她多常來找你</label>
+          <select id="cfgPace">
+            <option value="sometimes">偶爾：安靜 4 小時才想找你</option>
+            <option value="often" selected>常常：安靜 2 小時就想找你</option>
+            <option value="clingy">黏人：安靜 1 小時就想找你</option>
+          </select>
+        </div>
         <label class="toggle-row"><input id="cfgQuietEnabled" type="checkbox" checked />啟用免打擾時段（取消勾選即一鍵關閉）</label>
         <div class="hours-row">
           <span>起</span><input id="cfgQuietStart" type="number" min="0" max="23" value="23" />

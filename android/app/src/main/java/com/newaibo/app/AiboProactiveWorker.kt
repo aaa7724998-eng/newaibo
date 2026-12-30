@@ -112,7 +112,9 @@ class AiboProactiveWorker(
         val reasoningEffort = prefs.getString("reasoningEffort", "none") ?: "none"
         val notebook = prefs.getString("notebook", "") ?: ""
         val recentTurnsJson = prefs.getString("recentTurnsJson", "[]") ?: "[]"
-        val allowSilence = prefs.getBoolean("allowSilence", true)
+        // Having held back once since you last talked, she speaks up the next time.
+        val allowSilence = prefs.getBoolean("allowSilence", true) &&
+            prefs.getLong("heldBackAt", 0L) <= prefs.getLong("lastActivityAt", nowMs)
 
         val messages = AiboProactiveRules.buildBackgroundMessages(
             notebook = notebook,
@@ -122,6 +124,7 @@ class AiboProactiveWorker(
             allowSilence = if (isTest) false else allowSilence,
             persona = prefs.getString("persona", "") ?: "",
             lifeContext = prefs.getString("lifeContext", "") ?: "",
+            dayNote = AiboProactiveRules.dayNote(prefs.getString("dayNotesJson", "{}") ?: "{}", today.toString(), hour),
             dateLabel = "${today.monthValue}/${today.dayOfMonth} ",
             gapMs = nowMs - prefs.getLong("lastActivityAt", nowMs),
             birthdayToday = birthdayGreetingDue,
@@ -147,6 +150,7 @@ class AiboProactiveWorker(
             prefs.edit()
                 .putLong("lastRunAt", nowMs)
                 .putString("lastSkipReason", "silent")
+                .putLong("heldBackAt", nowMs)
                 .putString("lastSilentAt", Instant.ofEpochMilli(nowMs).toString())
                 .putLong("nextAllowedAt", nowMs + AiboProactiveRules.SILENT_REST_MS)
                 .apply()
@@ -179,7 +183,7 @@ class AiboProactiveWorker(
                 if (isTest) {
                     prefs.getLong("nextAllowedAt", 0L)
                 } else {
-                    nowMs + AiboProactiveRules.cooldownAfterSendMs(prevStreak + 1)
+                    nowMs + AiboProactiveRules.cooldownAfterSendMs(prevStreak + 1, prefs.getString("unansweredWaitsJson", "") ?: "")
                 },
             )
             .apply {

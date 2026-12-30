@@ -5,7 +5,7 @@ import { CARES_STORAGE_KEY, MAX_CARES, type Care } from '../life/cares.js';
 import { DIARY_STORAGE_KEY, MAX_DIARY_ENTRIES, type DiaryEntry } from '../life/diary.js';
 import { HER_DAYS_KEY, type HerDay } from '../life/her-day.js';
 import { FACTS_STORAGE_KEY, parseFactLine, SEED_FACTS, type FactSource, type LastingFact } from '../life/facts.js';
-import { DEFAULT_PROACTIVE_CONFIG, normalizeHour, resolveDefaultTimeZone } from '../proactive/gate.js';
+import { DEFAULT_PROACTIVE_CONFIG, normalizeHour, resolveDefaultTimeZone, PROACTIVE_PACES, type ProactivePace } from '../proactive/gate.js';
 import type { ProactiveMetadata, ProactivePersistedRuntime } from '../proactive/types.js';
 
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high';
@@ -27,6 +27,7 @@ export type PwaChatTurn = ChatTurn & { proactive?: ProactiveMetadata };
 
 export interface PwaProactiveStorageData extends ProactivePersistedRuntime {
   enabled: boolean;
+  pace: ProactivePace;
   idleThresholdMs: number;
   allowSilence: boolean;
   quietHours: {
@@ -108,6 +109,7 @@ export function saveDevicePrefs(storage: StorageLike, prefs: PwaDevicePrefs): vo
 export function defaultProactiveStorageData(now = Date.now()): PwaProactiveStorageData {
   return {
     enabled: DEFAULT_PROACTIVE_CONFIG.enabled,
+    pace: 'often',
     idleThresholdMs: DEFAULT_PROACTIVE_CONFIG.idleThresholdMs,
     allowSilence: DEFAULT_PROACTIVE_CONFIG.allowSilence,
     quietHours: {
@@ -219,6 +221,7 @@ export function loadProactiveStorage(storage: StorageLike, now = Date.now()): Pw
   const q = parsed.quietHours && typeof parsed.quietHours === 'object' ? parsed.quietHours : undefined;
   return {
     enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : defaults.enabled,
+    pace: parsed.pace && parsed.pace in PROACTIVE_PACES ? parsed.pace : defaults.pace,
     idleThresholdMs:
       typeof parsed.idleThresholdMs === 'number' && Number.isFinite(parsed.idleThresholdMs) && parsed.idleThresholdMs >= 0
         ? parsed.idleThresholdMs

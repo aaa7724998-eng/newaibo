@@ -45,13 +45,13 @@ export interface BackgroundSyncPayload {
   reasoningEffort: string;
   notebook: string;
   recentTurnsJson: string;
-  /** JSON list of {id,text,dueAt,expiresAt}: what she may bring up while the app is closed. */
-  caresJson?: string;
+  caresJson?: string; // [{id,text,dueAt,expiresAt}]: what she may bring up while the app is closed
   /** The same persona used in chat, so the one who writes is the one who talks. */
   persona?: string;
   lifeContext?: string;
-  /** M/D, or empty when unknown. */
-  birthday?: string;
+  dayNotesJson?: string; // {"YYYY-MM-DD": {today, hers: [[hour, text]]}}
+  unansweredWaitsJson?: string; // the wait after the Nth unanswered message
+  birthday?: string; // M/D, or empty when unknown
   calendarBusy?: boolean;
   calendarEnabled?: boolean;
 }

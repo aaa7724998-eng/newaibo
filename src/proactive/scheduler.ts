@@ -116,7 +116,9 @@ export function createProactiveScheduler(opts: ProactiveSchedulerOptions): Proac
       const session = opts.getSession();
       if (!session.initiateFromIdle) return { status: 'discarded', reason: 'no-initiator' };
       const startEpoch = opts.getEpoch();
-      const res = await session.initiateFromIdle({ idleMinutes: decision.idleMinutes, hint: decision.hint, source: decision.source, reason: decision.reason, allowSilence: config.allowSilence });
+      // Having held back once since you last talked, she speaks up the next time.
+      const allowSilence = config.allowSilence && !(lastSilentAt && Date.parse(lastSilentAt) > lastActivityAt);
+      const res = await session.initiateFromIdle({ idleMinutes: decision.idleMinutes, hint: decision.hint, source: decision.source, reason: decision.reason, allowSilence });
       const finishedAt = nowFn();
       consecutiveFailures = 0; currentBackoffMs = 0;
       if (opts.getEpoch() !== startEpoch || opts.isUserInFlight()) return { status: 'discarded', reason: 'race-activity' };
@@ -163,6 +165,7 @@ export function createProactiveScheduler(opts: ProactiveSchedulerOptions): Proac
     updateConfig(patch: ProactiveConfigPatch) {
       const { quietHours, ...rest } = patch;
       Object.assign(config, rest);
+      if (rest.unansweredWaitMs) nextAllowedAt = Math.min(nextAllowedAt, lastActivityAt + unansweredCooldownMs(unansweredStreak, config) + config.jitterMs);
       if (quietHours) {
         config.quietHours = {
           ...config.quietHours, ...quietHours,

@@ -43,6 +43,8 @@ class AiboProactivePlugin : Plugin() {
         val caresJson = call.getString("caresJson", "[]") ?: "[]"
         val persona = call.getString("persona", "") ?: ""
         val lifeContext = call.getString("lifeContext", "") ?: ""
+        val dayNotesJson = call.getString("dayNotesJson", "{}") ?: "{}"
+        val unansweredWaitsJson = call.getString("unansweredWaitsJson", "") ?: ""
         val birthday = call.getString("birthday", "") ?: ""
         val calendarBusy = call.getBoolean("calendarBusy", false) ?: false
         val calendarEnabled = call.getBoolean("calendarEnabled", false) ?: false
@@ -66,6 +68,8 @@ class AiboProactivePlugin : Plugin() {
             .putString("caresJson", caresJson)
             .putString("persona", persona.take(900))
             .putString("lifeContext", lifeContext.take(260))
+            .putString("dayNotesJson", dayNotesJson)
+            .putString("unansweredWaitsJson", unansweredWaitsJson)
             .putString("birthday", birthday.take(5))
             .putBoolean("calendarBusy", calendarBusy)
             .putBoolean("calendarEnabled", calendarEnabled)

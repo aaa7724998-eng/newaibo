@@ -2,6 +2,7 @@ import type { CompanionSession } from '../core/types.js';
 import { createCuriosityManager } from '../curiosity/manager.js';
 import { createStorageCuriosityStore } from '../curiosity/queue.js';
 import type { CuriosityManager, CuriosityStatusSnapshot } from '../curiosity/types.js';
+import { DEFAULT_PROACTIVE_CONFIG, PROACTIVE_PACES, unansweredCooldownMs, type ProactivePace } from '../proactive/gate.js';
 import { createProactiveScheduler } from '../proactive/scheduler.js';
 import type {
   CuriositySource,
@@ -87,6 +88,8 @@ export interface PwaProactiveController {
   noteBackgroundMessages(count: number, at: number): void;
   reset(at?: number): void;
   updateConfig(patch: ProactiveConfigPatch): ProactiveStateSnapshot;
+  getPace(): ProactivePace;
+  setPace(pace: ProactivePace): void;
   getStatus(): ProactiveStateSnapshot;
   getLastProactive(): ProactiveMetadata | null;
   dispose(): void;
@@ -98,6 +101,10 @@ export function createPwaProactiveController(
   const nowFn = opts.now ?? (() => Date.now());
   const lifecycle = opts.lifecycle ?? createBrowserLifecycleTarget();
   const persisted = loadProactiveStorage(opts.storage, nowFn());
+  let pace = persisted.pace;
+  // A wait set at a slower pace is shortened to the current one.
+  const waiting = { ...DEFAULT_PROACTIVE_CONFIG, ...PROACTIVE_PACES[pace], ...opts.configOverrides, quietHours: persisted.quietHours };
+  const longestWait = (persisted.lastActivityAt ?? 0) + unansweredCooldownMs(persisted.unansweredStreak ?? 0, waiting) + waiting.jitterMs;
   let lastProactive: ProactiveMetadata | null = persisted.lastProactive;
   let nextEventId = Math.max(
     lastProactive?.eventId ?? 0,
@@ -123,6 +130,7 @@ export function createPwaProactiveController(
   const persistStatus = (status: ProactiveStateSnapshot) => {
     saveProactiveStorage(opts.storage, {
       enabled: status.enabled,
+      pace,
       idleThresholdMs: status.idleThresholdMs,
       allowSilence: status.allowSilence,
       quietHours: status.quietHours,
@@ -138,7 +146,7 @@ export function createPwaProactiveController(
   const scheduler = createProactiveScheduler({
     config: {
       enabled: persisted.enabled,
-      idleThresholdMs: persisted.idleThresholdMs,
+      ...PROACTIVE_PACES[pace],
       allowSilence: persisted.allowSilence,
       quietHours: persisted.quietHours,
       ...opts.configOverrides,
@@ -146,7 +154,7 @@ export function createPwaProactiveController(
     initialState: {
       lastActivityAt: persisted.lastActivityAt,
       unansweredStreak: persisted.unansweredStreak,
-      nextAllowedAt: persisted.nextAllowedAt,
+      nextAllowedAt: Math.min(persisted.nextAllowedAt ?? 0, longestWait),
       lastTickAt: persisted.lastTickAt,
       lastSilentAt: persisted.lastSilentAt,
     },
@@ -223,6 +231,11 @@ export function createPwaProactiveController(
     reset: (at) => {
       lastProactive = null;
       scheduler.reset(at);
+    },
+    getPace: () => pace,
+    setPace: (next) => {
+      pace = next;
+      scheduler.updateConfig(PROACTIVE_PACES[next]);
     },
     updateConfig: (patch) => scheduler.updateConfig(patch),
     getStatus: () => scheduler.getStatus(),

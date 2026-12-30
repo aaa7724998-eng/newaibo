@@ -75,6 +75,7 @@ describe('PWA storage and backup', () => {
 
     saveProactiveStorage(store, {
       enabled: true,
+      pace: 'clingy',
       idleThresholdMs: 30 * 60_000,
       allowSilence: true,
       quietHours: { enabled: false, startHour: 22, endHour: 7, timeZone: 'Asia/Taipei' },

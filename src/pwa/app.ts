@@ -11,9 +11,10 @@ import {
 import {
   addDiaryEntry, dateKey, latestMoment, missingDiaryDates, writeDiaryEntry,
 } from '../life/diary.js';
-import { planHerDay } from '../life/her-day.js';
+import { PROACTIVE_PACES, type ProactivePace } from '../proactive/gate.js';
+import { herDayByHour, planHerDay } from '../life/her-day.js';
 import {
-  applyEditedFacts, applyShift, describeSpecialDays, findBirthday, formatFact, isShiftFact, dropFinishedPlans, mergeFacts, parseFactLine, readShift, saidBefore, selectFacts, tidyNotebook,
+  applyEditedFacts, applyShift, describeSpecialDays, describeToday, findBirthday, formatFact, isShiftFact, dropFinishedPlans, mergeFacts, parseFactLine, readShift, saidBefore, selectFacts, tidyNotebook,
 } from '../life/facts.js';
 import type { CompanionSession, NotebookDiff, TurnTrace } from '../core/types.js';
 import { createCozyRoomController, parseRoomAtmosphere, ROOM_ATMOSPHERE_LABELS } from '../stage/cozy-room.js';
@@ -94,6 +95,7 @@ const ambHealthStatus = $('ambHealthStatus');
 const ambCalendarStatus = $('ambCalendarStatus');
 const ambSnapshotSummary = $('ambSnapshotSummary');
 const proactiveEnabledInput = $<HTMLInputElement>('cfgProactiveEnabled');
+const paceSelect = $<HTMLSelectElement>('cfgPace');
 const quietEnabledInput = $<HTMLInputElement>('cfgQuietEnabled');
 const quietStartInput = $<HTMLInputElement>('cfgQuietStart');
 const quietEndInput = $<HTMLInputElement>('cfgQuietEnd');
@@ -598,6 +600,11 @@ async function syncNativeProactive(): Promise<void> {
     caresJson: JSON.stringify(openCares(cares, Date.now()).slice(0, 10).map(withWish).map((c) => ({
       id: c.id, text: c.text, dueAt: c.dueAt, expiresAt: c.dueAt + CARE_VALID_MS,
     }))),
+    unansweredWaitsJson: JSON.stringify(PROACTIVE_PACES[proactive.getPace()].unansweredWaitMs),
+    dayNotesJson: JSON.stringify(Object.fromEntries(Array.from({ length: 7 }, (_, i) => {
+      const noon = new Date().setHours(12, 0, 0, 0) + i * 86_400_000;
+      return [dateKey(noon), { today: describeToday(facts, noon), hers: herDayByHour(herDays, dateKey(noon)) }];
+    }))),
     persona: DEFAULT_PERSONA,
     lifeContext: [selectFacts(facts, '', Date.now()), latestMoment(diary) && `你們一起經歷過：${latestMoment(diary)}`].filter(Boolean).join('\n'),
     birthday: birthday ? `${birthday.month}/${birthday.day}` : '',
@@ -674,6 +681,7 @@ function openSettings(): void {
   frameCapSelect.value = devicePrefs.frameCap;
   hapticsEnabledInput.checked = devicePrefs.hapticsEnabled;
   proactiveEnabledInput.checked = pStatus.enabled;
+  paceSelect.value = proactive.getPace();
   quietEnabledInput.checked = pStatus.quietHours.enabled;
   quietStartInput.value = String(pStatus.quietHours.startHour);
   quietEndInput.value = String(pStatus.quietHours.endHour);
@@ -1044,6 +1052,7 @@ $('settingsForm').addEventListener('submit', async (e) => {
     settings = { apiKey: rawKey, baseUrl, model, reasoningEffort };
     saveSettings(storage, settings);
   }
+  proactive.setPace(paceSelect.value as ProactivePace);
   proactive.updateConfig({
     enabled: proactiveEnabledInput.checked,
     quietHours: {

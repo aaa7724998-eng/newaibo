@@ -41,7 +41,7 @@ object AiboProactiveRules {
     /** Shortest pause before she writes about something that is actually on her mind. */
     const val REASON_IDLE_MS = 45 * 60_000L
     /** After choosing silence she lets it rest instead of reconsidering every half hour. */
-    const val SILENT_REST_MS = 2 * 3_600_000L
+    const val SILENT_REST_MS = 3_600_000L
 
     private val osBlockRegex = Regex("\\[OS][\\s\\S]*?\\[/OS]", RegexOption.IGNORE_CASE)
     private val osTagRegex = Regex("\\[/?OS]", RegexOption.IGNORE_CASE)
@@ -128,10 +128,22 @@ object AiboProactiveRules {
         return left.toString()
     }
 
-    /** Mirrors DEFAULT_PROACTIVE_CONFIG.unansweredWaitMs in src/proactive/gate.ts. */
-    fun cooldownAfterSendMs(streakAfterSend: Int): Long = when {
-        streakAfterSend <= 1 -> 20 * 3_600_000L
-        else -> 72 * 3_600_000L
+    /** The waits of the chosen pace (src/proactive/gate.ts); without them, the "often" ones. */
+    fun cooldownAfterSendMs(streakAfterSend: Int, waitsJson: String = ""): Long {
+        val synced = try { JSONArray(waitsJson) } catch (_: Exception) { JSONArray() }
+        val waits = (0 until synced.length()).map { synced.optLong(it) }
+            .ifEmpty { listOf(0L, 3 * 3_600_000L, 6 * 3_600_000L, 20 * 3_600_000L) }
+        return waits[streakAfterSend.coerceIn(0, waits.size - 1)].coerceAtLeast(30 * 60_000L)
+    }
+
+    /** Whether the owner works today, and what she herself is doing at this hour. */
+    fun dayNote(dayNotesJson: String, date: String, hour: Int): String {
+        val day = try { JSONObject(dayNotesJson).optJSONObject(date) } catch (_: Exception) { null } ?: return ""
+        val hers = day.optJSONArray("hers") ?: JSONArray()
+        val now = (0 until hers.length()).mapNotNull { hers.optJSONArray(it) }.lastOrNull { it.optInt(0) <= hour }
+        val doing = now?.optString(1).orEmpty()
+        return listOf(day.optString("today"), if (doing.isBlank()) "" else "你自己正在過的一天：$doing。")
+            .filter { it.isNotBlank() }.joinToString("\n")
     }
 
     /** "5/20" matches May 20th; blank or malformed text never matches. */
@@ -171,6 +183,7 @@ object AiboProactiveRules {
         allowSilence: Boolean = true,
         persona: String = "",
         lifeContext: String = "",
+        dayNote: String = "",
         dateLabel: String = "",
         gapMs: Long = 0L,
         birthdayToday: Boolean = false,
@@ -199,6 +212,7 @@ object AiboProactiveRules {
             append("\n\n## 此刻\n現在大約是${dateLabel}${period}。")
             if (gap.isNotEmpty()) append("距離上次說話${gap}。")
             if (birthdayToday) append("今天是對方的生日，你一直放在心上。")
+            if (dayNote.isNotBlank()) append("\n${dayNote.take(160)}")
             if (lifeContext.isNotBlank()) append("\n${lifeContext.trim().take(260)}")
         }
         val tail = buildString {
@@ -206,6 +220,7 @@ object AiboProactiveRules {
                 append("\n\n你心裡惦記著一件事（寫給自己的備忘，換成你此刻會說的話）：")
                 append(cleanCare)
             }
+            if (cleanCare.isEmpty() && dayNote.contains("你自己")) append("\n\n可以順口分享你自己正在做的事，或關心對方現在的狀況。")
             append("\n\n主動傳一則 10 到 32 字的台灣繁體中文口語短訊，直接輸出正文。")
             append(if (birthdayToday) "這次由你先開口祝對方生日快樂。" else silenceLine)
         }

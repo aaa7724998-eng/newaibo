@@ -15,6 +15,12 @@ const isTaste = (f: LastingFact) => f.who === '我' && TASTES.includes(f.key);
 const list = (day: HerDay | undefined, until = 24) =>
   PARTS.flatMap(([name, from]) => (day?.parts[name] && from <= until ? [`${name}${day.parts[name]}`] : []));
 
+/** The same day for the phone's background worker, which reads the clock itself. */
+export const herDayByHour = (days: HerDay[], date: string): Array<[number, string]> => {
+  const day = days.find((d) => d.date === date);
+  return PARTS.flatMap(([name, from]) => (day?.parts[name] ? [[from, `${name}${day.parts[name]}`] as [number, string]] : []));
+};
+
 export async function planHerDay(input: {
   date: string; days: HerDay[]; facts: LastingFact[]; notebook: string; now: number; llmConfig: LlmRoleConfig; caller: LlmCaller;
 }): Promise<{ day: HerDay; tastes: LastingFact[] }> {

@@ -5,6 +5,7 @@ import { OTHER_SECTION_HEADER, SELF_SECTION_HEADER } from '../src/core/notebook.
 import { DEFAULT_PERSONA } from '../src/core/persona.js';
 import { buildPrompt, SYSTEM_PROMPT_MAX_CHARS } from '../src/core/prompt.js';
 import type { ChatTurn, LlmMessage } from '../src/core/types.js';
+import { PROACTIVE_PACES } from '../src/proactive/gate.js';
 import { createProactiveScheduler } from '../src/proactive/scheduler.js';
 
 const HOUR = 3_600_000;
@@ -112,7 +113,7 @@ describe('connection errors', () => {
 });
 
 describe('unanswered messages space out instead of stopping', () => {
-  it('waits 20h, then 72h, and recovers as soon as you answer', async () => {
+  it('waits 3h, then 6h, and recovers as soon as you answer', async () => {
     let now = at(20, 10);
     const { session } = engine({ now });
     const scheduler = createProactiveScheduler({
@@ -123,15 +124,39 @@ describe('unanswered messages space out instead of stopping', () => {
       onProactiveMessage: (e) => ({ ...e, eventId: 1 }),
     });
     expect((await scheduler.tickOnce()).status).toBe('sent');
-    now += 19 * HOUR;
+    now += 2 * HOUR;
     expect(await scheduler.tickOnce()).toMatchObject({ reason: 'cooldown' });
     now += 2 * HOUR;
     expect((await scheduler.tickOnce()).status).toBe('sent');
-    now += 71 * HOUR;
+    now += 5 * HOUR;
     expect(await scheduler.tickOnce()).toMatchObject({ reason: 'cooldown' });
     scheduler.notifyUserActivity(now);
     now += HOUR;
     expect((await scheduler.tickOnce()).status).toBe('sent');
+  });
+
+  it('may hold back once, then speaks up; a quicker pace shortens the wait at once', async () => {
+    let now = at(20, 10);
+    const allowed: (boolean | undefined)[] = [];
+    const session = { ...engine({ now }).session, initiateFromIdle: async (o: { allowSilence?: boolean }) => {
+      allowed.push(o.allowSilence);
+      return { reply: '嗨', silent: allowed.length === 1, trace: {} };
+    } } as unknown as ReturnType<typeof engine>['session'];
+    const scheduler = createProactiveScheduler({
+      config: { ...PROACTIVE_PACES.sometimes, jitterMs: 0, quietHours: { enabled: false } },
+      initialState: { lastActivityAt: now - 5 * HOUR },
+      getSession: () => session, getHistory: () => [], getActiveSseClients: () => 1,
+      isUserInFlight: () => false, getEpoch: () => 0, now: () => now, random: () => 0,
+      onProactiveMessage: (e) => ({ ...e, eventId: 1 }),
+    });
+    expect((await scheduler.tickOnce()).status).toBe('silent');
+    now += HOUR;
+    expect((await scheduler.tickOnce()).status).toBe('sent');
+    expect(allowed).toEqual([true, false]);
+    expect(scheduler.getStatus().nextAllowedAt).toBe(now + 20 * HOUR);
+    scheduler.updateConfig(PROACTIVE_PACES.clingy);
+    scheduler.stop();
+    expect(scheduler.getStatus().nextAllowedAt).toBe(now + 1.5 * HOUR);
   });
 
   it('counts messages the phone sent in the background', () => {
@@ -142,6 +167,6 @@ describe('unanswered messages space out instead of stopping', () => {
       onProactiveMessage: (e) => ({ ...e, eventId: 1 }),
     });
     scheduler.noteBackgroundMessages(1, now);
-    expect(scheduler.getStatus()).toMatchObject({ unansweredStreak: 1, nextAllowedAt: now + 20 * HOUR });
+    expect(scheduler.getStatus()).toMatchObject({ unansweredStreak: 1, nextAllowedAt: now + 3 * HOUR });
   });
 });
