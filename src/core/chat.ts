@@ -29,6 +29,8 @@ export interface EngineOptions {
   getContext?: (userMessage: string) => string;
   /** Lets the background refine report lasting facts, without any extra LLM call. */
   lasting?: LastingFactHooks;
+  /** Puts a finished reply in its kept form; her earlier lines are shown to her the same way. */
+  tidyReply?: (reply: string) => string;
 }
 
 const RESUME_REFINE_OVERLAP = 4;
@@ -47,8 +49,9 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
 
   let notebook = sanitizeNotebook(opts.initialNotebook ?? DEFAULT_NOTEBOOK);
   let lastSeenNotebook = notebook;
+  const tidy = opts.tidyReply ?? ((reply: string) => reply);
   const history: ChatTurn[] = (opts.initialHistory ?? []).map(({ role, content, timestamp }) => ({
-    role, content, timestamp,
+    role, content: role === 'assistant' ? tidy(content) : content, timestamp,
   }));
   let turnIndex = 0;
   let turnsSinceRefine = 0;
@@ -97,9 +100,10 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
   function commitTurn(
     built: ReturnType<typeof buildPrompt>,
     notebookBefore: string,
-    replyText: string,
+    rawReply: string,
     latencyMs: number,
   ): ReplyResult {
+    const replyText = tidy(rawReply);
     history.push({
       role: 'assistant',
       content: replyText,
@@ -171,7 +175,7 @@ export function createCompanionEngineWithOptions(opts: EngineOptions = {}): Comp
     },
 
     noteAssistantTurn(content: string, timestamp: string): void {
-      const clean = content.trim();
+      const clean = tidy(content.trim());
       if (!clean) return;
       // It may have been sent before things already said here: keep the order it really happened in.
       const later = history.findIndex((t) => Date.parse(t.timestamp) > Date.parse(timestamp));

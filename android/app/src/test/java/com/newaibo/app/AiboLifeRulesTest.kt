@@ -63,6 +63,13 @@ class AiboLifeRulesTest {
     }
 
     @Test
+    fun aNotificationIsOnlyWhatSheSays() {
+        assertEquals("欸，在忙嗎？ 記得喝水。", AiboProactiveRules.cleanProactiveText("（拿著杯子晃過來） 欸，在忙嗎？ （戳戳）記得喝水。"))
+        assertEquals("3/5（週四）見。", AiboProactiveRules.cleanProactiveText("3/5（週四）見。"))
+        assertEquals("（戳戳）", AiboProactiveRules.cleanProactiveText("（戳戳）"))
+    }
+
+    @Test
     fun endsLongMessagesAfterAWholeSentence() {
         val text = AiboProactiveRules.cleanProactiveText("妳在忙嗎？" + "記得喝水喔。".repeat(30))
         assertTrue(text.length <= AiboProactiveRules.MAX_MESSAGE_CHARS)

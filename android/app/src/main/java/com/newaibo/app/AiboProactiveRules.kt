@@ -47,6 +47,8 @@ object AiboProactiveRules {
     private val osBlockRegex = Regex("\\[OS][\\s\\S]*?\\[/OS]", RegexOption.IGNORE_CASE)
     private val osTagRegex = Regex("\\[/?OS]", RegexOption.IGNORE_CASE)
 
+    private val stageRegex = Regex("(?<=^|[。！？!?～~…）\\s])[（(][^（）()]{2,80}[）)]\\s*")
+
     fun normalizeHour(hour: Int): Int = ((hour % 24) + 24) % 24
 
     fun isWithinQuietHours(hour: Int, enabled: Boolean, startHour: Int, endHour: Int): Boolean {
@@ -185,6 +187,8 @@ object AiboProactiveRules {
             .trim()
             .trim('"', '「', '」', '“', '”')
             .replace("妳", "你")
+            // A notification is only what she says; acting belongs to the app.
+            .let { text -> text.replace(stageRegex, "").trim().ifEmpty { text } }
             .trim()
             .let(::wholeSentences)
     }
@@ -236,7 +240,7 @@ object AiboProactiveRules {
                 append(cleanCare)
             }
             if (cleanCare.isEmpty() && dayNote.contains("你自己")) append("\n\n可以順口分享你自己正在做的事，或關心對方現在的狀況。")
-            append("\n\n主動傳一則 10 到 32 字的台灣繁體中文口語短訊，直接輸出正文。")
+            append("\n\n主動傳一則 10 到 32 字的台灣繁體中文口語短訊，直接輸出說出口的話。")
             append(if (birthdayToday) "這次由你先開口祝對方生日快樂。" else silenceLine)
         }
         // The notebook gives way first, so the instructions above and below always stay whole.

@@ -3,6 +3,7 @@ import { callChatCompletion, DEFAULT_BASE_URL, DEFAULT_CHAT_MODEL } from '../cor
 import { DEFAULT_NOTEBOOK } from '../core/notebook.js';
 import { DEFAULT_PERSONA } from '../core/persona.js';
 import { SLIDING_WINDOW_MESSAGES } from '../core/prompt.js';
+import { condenseActions } from './actions.js';
 import { hasMemories, shouldRestore } from './backup.js';
 import { buildLifeContext } from '../life/context.js';
 import {
@@ -290,6 +291,7 @@ function createSession(initialNotebook: string): CompanionSession {
     initialNotebook: tidyNotebook(initialNotebook, facts),
     initialHistory: history,
     clock: () => Date.now(),
+    tidyReply: condenseActions,
     getContext: (userText) => buildLifeContext({
       facts, diary, cares: cares.map(withWish), userText, now: Date.now(), said: herRecentLines(), history, herDays,
       snapshot: ambientCollector.getState().latestSnapshot,

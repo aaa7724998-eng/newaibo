@@ -19,6 +19,8 @@ export interface PromptExtras {
 const GAP_NOTE_MS = 6 * 3_600_000;
 /** This long after the owner's previous line, the hour has moved on whatever she said in between. */
 const LATER_MS = 2 * 3_600_000;
+const SHORT_LINE_CHARS = 40;
+const LONG_REPLY_CHARS = 50;
 const EXTRAS_MAX_CHARS = 380;
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -117,9 +119,10 @@ export function buildPrompt(
 
   const windowTurns = recentTurns.slice(-SLIDING_WINDOW_MESSAGES);
   const notes = extras.now === undefined ? [] : dayNotes(windowTurns, extras.now);
+  const cue = extras.now === undefined ? '' : shortCue(windowTurns);
   const messages: LlmMessage[] = [
     { role: 'system', content: systemPrompt },
-    ...windowTurns.map((t, i) => ({ role: t.role, content: (notes[i] ?? '') + t.content })),
+    ...windowTurns.map((t, i) => ({ role: t.role, content: (notes[i] ?? '') + t.content + (i === windowTurns.length - 1 ? cue : '') })),
   ];
 
   return {
@@ -127,6 +130,15 @@ export function buildPrompt(
     systemPromptChars: systemPrompt.length,
     messages,
   };
+}
+
+/** Long replies breed longer ones: when the owner writes short, she is reminded to do the same. */
+function shortCue(turns: ChatTurn[]): string {
+  const last = turns[turns.length - 1];
+  if (last?.role !== 'user' || last.content.length > SHORT_LINE_CHARS) return '';
+  const hers = turns.filter((t) => t.role === 'assistant').slice(-4).map((t) => t.content.length);
+  const average = hers.reduce((sum, n) => sum + n, 0) / Math.max(1, hers.length);
+  return average > LONG_REPLY_CHARS ? '（像傳訊息那樣，回一兩句、四十字左右）' : '';
 }
 
 function formatIdleDuration(idleMinutes?: number): string {
