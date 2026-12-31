@@ -1,6 +1,9 @@
+import { actionOf, condenseActions, type ActionCue } from './actions.js';
+import { armsSvg, CUE_ART, reachesUp } from './cue-art.js';
 import { backdropSvg, balloonSvg, markSvg, voiceOf } from './effects.js';
 import { castFaces, type Face } from './faces.js';
 import { hamsterMood, hamsterSvg } from './hamster.js';
+import type { ActName } from './performer.js';
 import type { PwaChatTurn } from './storage.js';
 
 /** Turns the conversation into manga panels. Words are never dropped, only laid out. */
@@ -22,7 +25,7 @@ const GUTTER = 12;
 
 export type Panel =
   | { kind: 'narration'; text: string }
-  | { kind: 'hers'; text: string; face: Face; balloon: boolean; note: string }
+  | { kind: 'hers'; text: string; face: Face; balloon: boolean; note: string; cue?: ActionCue }
   | { kind: 'mine'; text: string; hamster: boolean }
   | { kind: 'thinking' };
 
@@ -84,9 +87,26 @@ export function narrate(at: number, previousAt: number | null, now: number): str
   return `${lead}${day}${clockWords(d)}。`;
 }
 
+/** Long stage directions and cues we can draw leave the words; a cue without a picture stays readable. */
+function staged(reply: string): { cue?: ActionCue; beats: string[] } {
+  const text = condenseActions(reply);
+  const cue = actionOf(text);
+  if (!cue || !CUE_ART[cue]) return { beats: splitReply(text) };
+  const beats = splitReply(text.slice(cue.length + 2));
+  return { cue, beats: beats.length ? beats : [''] };
+}
+
 export function buildPanels(turns: readonly PwaChatTurn[], opts: { now: number; thinking?: boolean; from?: number }): Panel[] {
-  const beats = turns.map((turn) => (turn.role === 'assistant' ? splitReply(turn.content) : []));
-  const faces = castFaces(beats.flat());
+  const scenes = turns.map((turn) => (turn.role === 'assistant' ? staged(turn.content) : { beats: [] }));
+  const beats = scenes.map((scene) => scene.beats);
+  const given = new Map<number, Face>();
+  let line = 0;
+  for (const { cue, beats: lines } of scenes) {
+    const art = cue && CUE_ART[cue];
+    if (art) given.set(line, art.face);
+    line += lines.length;
+  }
+  const faces = castFaces(beats.flat(), given);
   const from = opts.from ?? 0; // Faces depend on earlier ones, so cast everything and draw the tail.
   const panels: Panel[] = [];
   let previousAt: number | null = null;
@@ -111,6 +131,7 @@ export function buildPanels(turns: readonly PwaChatTurn[], opts: { now: number; 
       panels.push({
         kind: 'hers', text, face, balloon: fitsBalloon(text) && !DRAWN_WORDS.includes(face),
         note: i === 0 && turn.proactive ? '她先開口了' : '',
+        ...(i === 0 && scenes[index].cue ? { cue: scenes[index].cue } : {}),
       });
     });
   }
@@ -126,7 +147,7 @@ export interface ComicPageOptions {
 }
 
 /** When her newest line starts being said and for how long, in ms. */
-export interface Speech { delay: number; duration: number }
+export interface Speech { delay: number; duration: number; act?: ActName }
 
 export interface ComicPage {
   /** Returns the speech to act out when her newest panel has just appeared. */
@@ -160,10 +181,9 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
   };
 
   /** Lets her say the line at the pace her mouth moves. */
-  const typeOut = (strip: HTMLElement, delay: number): Speech | null => {
+  const typeOut = (strip: HTMLElement, delay: number): Speech => {
     const p = strip.querySelector('.balloon p, .caption');
-    if (!p) return null;
-    const chars = [...(p.textContent ?? '')];
+    const chars = [...(p?.textContent ?? '')];
     const pace = Math.min(75, 3600 / Math.max(1, chars.length));
     // One wrapper, because the balloon is a flex box and would split loose characters into columns.
     const line = el('span', '');
@@ -173,7 +193,7 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
       span.style.animationDelay = `${Math.round(delay + i * pace)}ms`;
       return span;
     }));
-    p.replaceChildren(line);
+    p?.replaceChildren(line);
     return { delay, duration: Math.round(chars.length * pace) };
   };
 
@@ -188,7 +208,20 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
     art.append(tone, box);
     if (!panel.note) art.insertAdjacentHTML('beforeend', markSvg(panel.face));
     strip.appendChild(art);
-    if (panel.balloon) {
+    const scene = panel.cue && CUE_ART[panel.cue];
+    if (scene) {
+      strip.classList.toggle('is-near', Boolean(scene.near));
+      art.setAttribute('role', 'img');
+      art.setAttribute('aria-label', panel.cue ?? '');
+      if (scene.arms && reachesUp(scene)) art.insertAdjacentHTML('beforebegin', armsSvg(scene.arms));
+      else if (scene.arms) (scene.arms === 'cheek' ? box : strip).insertAdjacentHTML('beforeend', armsSvg(scene.arms));
+      if (scene.sound) {
+        art.querySelector('.mark')?.remove();
+        strip.appendChild(el('span', `sound${reachesUp(scene) ? ' beside-arm' : ''}`, scene.sound)).setAttribute('aria-hidden', 'true');
+      }
+    }
+    if (!panel.text) strip.classList.add('is-silent');
+    else if (panel.balloon) {
       const cols = balloonColumns(panel.text);
       const height = Math.max(96, Math.max(...cols.map((c) => [...c].length)) * 23 + 48);
       const balloon = el('div', 'balloon');
@@ -268,7 +301,8 @@ export function createComicPage({ scroller, stage, pageSize = 40 }: ComicPageOpt
       if (panel.kind === 'hers') {
         slot = drawHers(strip, panel, down);
         slotFace = panel.face;
-        speech = i >= firstNew && !list.slice(i + 1).some((p) => p.kind === 'hers') ? typeOut(strip, fresh * PANEL_BEAT_MS + 240) : null;
+        speech = i >= firstNew && !list.slice(i + 1).some((p) => p.kind === 'hers') ? { ...typeOut(strip, fresh * PANEL_BEAT_MS + 240), act: panel.cue && CUE_ART[panel.cue]?.act } : null;
+        if (reachesUp(panel.cue && CUE_ART[panel.cue])) nodes[nodes.length - 1]?.classList.add('is-touched');
       } else if (panel.kind === 'mine') drawMine(strip, panel);
       else {
         const dots = el('p', 'dots', '……');

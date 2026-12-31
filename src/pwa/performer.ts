@@ -55,6 +55,7 @@ export const ACTS = {
     { pose: { ParamEyeLOpen: 0, ParamEyeROpen: 0, ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamMouthForm: 1, ParamMouthOpenY: 0.5, ParamAngleY: -12, ParamAngleZ: 12 }, ms: 700 },
     { pose: face('flustered'), ms: 1900 },
   ],
+  nuzzle: [-1, 1, -1, 1, -1].map((side) => ({ pose: face('nuzzle', { ParamAngleZ: -9 + side * 9, ParamAngleX: side * 9 }), ms: 420 })),
   poked: [
     { pose: { ParamEyeLOpen: 0, ParamEyeROpen: 0, ParamAngleX: 26, ParamAngleZ: 13, ParamMouthOpenY: 0.4, ParamMouthForm: -0.6 }, ms: 320 },
     { pose: face('sulk'), ms: 1700 },

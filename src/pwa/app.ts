@@ -155,7 +155,7 @@ function showRoomCard(text: string, line = ''): void {
 function updateLatestOverlay(overrideText: string | null = null, isProactive = false): void {
   if (isProactive && currentTab() === 'room') document.body.classList.add('has-unread');
   const last = overrideText ?? [...history].reverse().find((t) => t.role === 'assistant')?.content;
-  if (last) showRoomCard(last);
+  if (last) showRoomCard(condenseActions(last));
 }
 
 function emptyComicText(): string {
@@ -344,7 +344,10 @@ function renderHistory(showResumeDivider: boolean, typing = false): void {
   if (currentTab() === 'chat') {
     placeStage();
     if (typing) performer.hold('aside');
-    else if (speech) performer.speak(speech.delay, speech.duration);
+    else if (speech) {
+      performer.speak(speech.delay, speech.duration);
+      if (speech.act) performer.play(speech.act);
+    }
   }
   messagesEl.innerHTML = '';
   if (history.length === 0 && !typing) {

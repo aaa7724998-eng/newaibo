@@ -41,6 +41,9 @@ export const CHAT_POSES = {
   waterfall: { ...BARE, [DRAWN]: drawn('waterfall'), ...brows(0.6, 0, -1), ParamMouthForm: -1, ParamMouthOpenY: 0.6, ParamAngleX: -5, ParamAngleY: 8, ParamAngleZ: 5 },
   drool: { ...BARE, [DRAWN]: drawn('drool'), ParamMouthForm: 1, ParamMouthOpenY: 0.5, ParamAngleX: -5, ParamAngleY: 4, ParamAngleZ: 6, Param25: 0.6 },
   scheming: { ...BARE, [DRAWN]: drawn('scheming'), ParamMouthForm: 1, ParamMouthOpenY: 0.35, ParamAngleX: -6, ParamAngleY: -12, ParamAngleZ: -8 },
+  hug: { ...REDRAWN, Param34: 1, [DRAWN]: drawn('bliss'), ParamMouthForm: 1, ParamMouthOpenY: 0.7, ParamAngleX: -4, ParamAngleY: -4, ParamAngleZ: 6, Param25: 0.6 },
+  nuzzle: { ...BARE, [DRAWN]: drawn('bliss'), ParamMouthForm: 1, ParamMouthOpenY: 0.15, ParamAngleX: -6, ParamAngleZ: -16, Param25: 0.6 },
+  rest: { ...REDRAWN, Param10: 0, Param34: 1, ...eyes(0.6), ParamAngleX: -6, ParamAngleZ: -11, ParamEyeBallX: 0.3, ParamMouthForm: 0.4 },
   surprised: { ...REDRAWN, Param26: 1, Param34: 1, Param28: 1, Param53: 1, Param25: 0.6, Param32: 1 },
   sad: { ...REDRAWN, Param23: 1, Param34: 1, Param25: 0.8, ParamAngleY: -12, ParamAngleZ: 8 },
   angry: { ...REDRAWN, Param27: 1, Param28: 1, Param53: 1, Param25: 1 },
@@ -54,7 +57,7 @@ export const FACE_LABELS: Record<Face, string> = {
   calm: '平常', aside: '看旁邊', happy: '眼睛發亮', laugh: '大笑', wink: '眨眼', tender: '溫柔', shy: '害羞',
   curious: '好奇', teasing: '壞笑', sulk: '不服氣', worried: '心虛', sleepy: '想睡', yawn: '打哈欠',
   star: '星星眼', smitten: '愛心眼', flustered: '害羞到閉眼', dizzy: '頭暈', pout: '鼓臉頰', moved: '眼眶含淚',
-  speechless: '傻眼', petrified: '石化', waterfall: '瀑布淚', drool: '流口水', scheming: '打壞主意',
+  speechless: '傻眼', petrified: '石化', waterfall: '瀑布淚', drool: '流口水', scheming: '打壞主意', hug: '抱抱', nuzzle: '蹭蹭', rest: '托腮',
   surprised: '嚇到', sad: '大哭', angry: '生氣', objection: '異議！',
 };
 
@@ -143,9 +146,11 @@ function scoreFaces(line: string): Map<Face, number> {
 }
 
 /** Big faces are only funny when rare, and the same face should not come back right away. */
-export function castFaces(texts: readonly string[]): Face[] {
+export function castFaces(texts: readonly string[], given: ReadonlyMap<number, Face> = new Map()): Face[] {
   const cast: Face[] = [];
-  for (const text of texts) {
+  for (const [index, text] of texts.entries()) {
+    const known = given.get(index); // What she is doing decides; the words only fill in the rest.
+    if (known) { cast.push(known); continue; }
     const scores = scoreFaces(text.trim());
     for (const face of Object.keys(BIG) as Face[]) {
       const milder = BIG[face];

@@ -59,6 +59,7 @@ export const MOODS: Partial<Record<Face, { backdrop?: Backdrop; mark?: Mark }>> 
   flustered: { backdrop: 'bubbles', mark: 'steam' }, shy: { mark: 'steam' },
   laugh: { mark: 'burst' }, wink: { mark: 'note' }, curious: { mark: 'ask' }, pout: { mark: 'vein' }, sulk: { mark: 'vein' },
   worried: { mark: 'sweat' }, speechless: { mark: 'dots' }, sleepy: { mark: 'sleep' }, yawn: { mark: 'sleep' },
+  hug: { backdrop: 'hearts', mark: 'hearts' }, nuzzle: { backdrop: 'hearts' },
   petrified: { backdrop: 'gloom', mark: 'soul' }, waterfall: { backdrop: 'gloom' }, dizzy: { backdrop: 'swirl' },
   scheming: { backdrop: 'dark' }, surprised: { backdrop: 'focus' },
 };

@@ -142,6 +142,7 @@ const DRAWINGS = {
   },
   waterfall: { frames: [streaming(0), streaming(9), streaming(18)], ms: 110 },
   drool: { frames: [drooling(24), drooling(34)], ms: 520, blink: shut },
+  bliss: { frames: [[...shut.slice(0, 1), ...cheeks(0.85)]] },
   scheming: { frames: [plotting(0), plotting(0), plotting(0), plotting(1)], ms: 260 },
 } satisfies Record<string, Drawing>;
 

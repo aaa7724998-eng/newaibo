@@ -82,6 +82,28 @@ body.comic-app[data-room-atmosphere='night'] {
 .has-caption .cast { --s: 440px; top: -8px; left: calc(50% - var(--s) * .663); }
 .is-objection .cast { --s: 372px; top: -4px; left: calc(50% - var(--s) * .53); }
 .is-sad .cast { --s: 420px; left: calc(46% - var(--s) * .663); }
+.is-near .cast { --s: 620px; top: -96px; left: calc(38% - var(--s) * .663); }
+.is-near.has-caption .cast { --s: 600px; top: -112px; left: calc(50% - var(--s) * .663); }
+.is-hug.is-near:not(.has-caption) .cast { top: -122px; }
+.strip.is-near, .strip.is-silent { min-height: 226px; }
+/* What she does: arms and hands in front of her, and the sound of it */
+.arms { position: absolute; overflow: visible; pointer-events: none; }
+.arms-cheek { inset: 0; width: 100%; height: 100%; z-index: 2; }
+.arms-hug { left: 0; right: 0; bottom: calc(var(--down) * .5 - 14px); width: 100%; animation: arms-in .32s cubic-bezier(.3, 1.6, .5, 1) backwards; }
+.has-caption .arms-hug { bottom: auto; top: 72px; z-index: 2; }
+@keyframes arms-in { from { transform: translateY(70px); } }
+.arms-poke, .arms-knock, .arms-pat { left: 28px; top: calc(var(--up) - 90px); width: 78px; }
+.arms-poke { left: 6px; }
+.is-rest.has-caption .cast { top: -46px; }
+.sound {
+  position: absolute; left: 14px; top: calc(var(--up) + 10px); z-index: 2; color: var(--ink); font-size: 40px; line-height: 1; letter-spacing: -2px; writing-mode: vertical-rl;
+  transform: rotate(-9deg); -webkit-text-stroke: 7px #fff; paint-order: stroke fill; pointer-events: none;
+}
+.sound.beside-arm { left: 104px; top: calc(var(--up) - 14px); writing-mode: horizontal-tb; }
+.is-new > .arms-poke, .is-new > .arms-knock, .is-new > .arms-pat { animation: jab .34s ease-in-out .5s 3; }
+@keyframes jab { 0%, 100% { transform: translateY(16px); } 50% { transform: none; } }
+.is-touched:has(+ .is-new) .hamster { transform-origin: 40% 100%; animation: wobble .34s ease-in-out .5s 3; }
+@keyframes wobble { 50% { transform: rotate(7deg) scale(1.03, .94); } }
 .said-char { animation: say 1ms linear backwards; }
 @keyframes say { from { opacity: 0; } }
 /* The live canvas replaces the still under it. */
@@ -195,5 +217,5 @@ body.comic-app:not(.stage-ready) #stageHost { visibility: hidden; }
 .comic-app .diary-entry h3, .comic-app .diary-entry small { font-size: 13px; font-weight: 400; }
 
 @media (prefers-reduced-motion: reduce) {
-  .strip:has(#stageHost) .fx-twinkle, .strip.is-new, .said-char, .mark, .hamster-shake, .gr-hop, .bubble.typing span { animation: none; }
+  .strip:has(#stageHost) .fx-twinkle, .strip.is-new, .said-char, .mark, .arms, .is-touched:has(+ .is-new) .hamster, .hamster-shake, .gr-hop, .bubble.typing span { animation: none; }
 }

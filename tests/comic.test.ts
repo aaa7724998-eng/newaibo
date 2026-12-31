@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { balloonColumns, buildPanels, fitsBalloon, narrate, splitReply } from '../src/pwa/comic.js';
 import { castFaces, CHAT_POSES, faceFor, FACES, ROOM_PROPS } from '../src/pwa/faces.js';
+import { ACTION_CUES } from '../src/pwa/actions.js';
+import { armsSvg, CUE_ART } from '../src/pwa/cue-art.js';
 import { DRAWN, drawingAt, drawn } from '../src/pwa/drawn-faces.js';
 import { backdropSvg, markSvg, voiceOf } from '../src/pwa/effects.js';
 import { hamsterMood, hamsterSvg } from '../src/pwa/hamster.js';
@@ -176,4 +178,34 @@ it('lets the balloon tell the tone of voice', () => {
   expect([voiceOf('真的假的？！', 'surprised'), voiceOf('這個偷偷跟你說', 'calm'), voiceOf('慘了', 'worried'), voiceOf('好啊', 'calm')])
     .toEqual(['shout', 'whisper', 'shaky', 'plain']);
   for (const face of FACES) expect(backdropSvg(face) + markSvg(face)).not.toMatch(/undefined|NaN|https?:/);
+});
+
+describe('actions are drawn, not written', () => {
+  const now = Date.UTC(2026, 2, 1, 4);
+  const hers = (content: string) => buildPanels([{ role: 'assistant', content, timestamp: new Date(now).toISOString() }], { now })
+    .flatMap((p) => (p.kind === 'hers' ? [p] : []));
+
+  it('acts out a cue and keeps only what she says in the balloon', () => {
+    for (const cue of ACTION_CUES) {
+      const [first, ...rest] = hers(`（${cue}）早點睡。明天見。`);
+      const said = [first, ...rest].map((p) => p.text).join('');
+      const art = CUE_ART[cue];
+      expect(said, cue).toBe(art ? '早點睡。明天見。' : `（${cue}）早點睡。明天見。`);
+      expect(first.cue).toBe(art ? cue : undefined);
+      if (art) expect(first.face).toBe(art.face);
+      expect(rest.every((p) => p.cue === undefined)).toBe(true);
+    }
+  });
+
+  it('tidies old lines with long stage directions, and draws a cue without words', () => {
+    expect(hers('（張開雙臂衝過來）\n好啦。')).toMatchObject([{ text: '好啦。', cue: '抱抱', face: 'hug' }]);
+    expect(hers('（抱抱）')).toMatchObject([{ text: '', cue: '抱抱', face: 'hug' }]);
+  });
+
+  it('has clean line art and real acts for every cue', () => {
+    for (const art of Object.values(CUE_ART)) {
+      if (art.arms) expect(armsSvg(art.arms)).not.toMatch(/undefined|NaN|https?:/);
+      if (art.act) expect(ACTS[art.act]).toBeDefined();
+    }
+  });
 });
