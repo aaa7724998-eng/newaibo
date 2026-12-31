@@ -50,6 +50,26 @@ class AiboLifeRulesTest {
     }
 
     @Test
+    fun knowsTheHourAndWhenThingsWereSaid() {
+        val at = java.util.GregorianCalendar(2026, 2, 2, 14, 40).timeInMillis
+        val messages = AiboProactiveRules.buildBackgroundMessages(
+            notebook = "", recentTurnsJson = "[{\"role\":\"user\",\"content\":\"六點要練球\",\"at\":$at},{\"role\":\"assistant\",\"content\":\"加油\",\"at\":$at}]",
+            careText = "", hour = 22, dateLabel = "3/2 ", clock = "22:45",
+        )
+        assertTrue(messages.getJSONObject(0).getString("content").contains("現在是3/2 晚上 22:45。"))
+        assertEquals("（3/2 14:40）六點要練球", messages.getJSONObject(1).getString("content"))
+        assertEquals("加油", messages.getJSONObject(2).getString("content"))
+        assertTrue(messages.getJSONObject(3).getString("content").contains("現在是3/2 22:45"))
+    }
+
+    @Test
+    fun endsLongMessagesAfterAWholeSentence() {
+        val text = AiboProactiveRules.cleanProactiveText("妳在忙嗎？" + "記得喝水喔。".repeat(30))
+        assertTrue(text.length <= AiboProactiveRules.MAX_MESSAGE_CHARS)
+        assertTrue(text.startsWith("你在忙嗎？") && text.endsWith("。"))
+    }
+
+    @Test
     fun usesTheSamePersonaAndKeepsInstructionsWithinTheCap() {
         val messages: JSONArray = AiboProactiveRules.buildBackgroundMessages(
             notebook = "筆".repeat(450), recentTurnsJson = "[]", careText = "念".repeat(120), hour = 20,

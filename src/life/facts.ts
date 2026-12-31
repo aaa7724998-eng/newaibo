@@ -135,8 +135,9 @@ export function describeToday(facts: LastingFact[], now: number): string {
     const count = last > first ? `（第 ${1 - first} 天，共 ${last - first + 1} 天）` : '';
     if (first > 0 || last < 0) continue;
     if (f.key.includes('假')) return `今天對方放假${count}。`;
+    if (last === 0) return `今天是對方這輪最後一個上班日${count}，明天才開始放假。`;
     const off = facts.find((x) => isShiftFact(x) && x.key === '下次放假')?.value;
-    return `今天對方在上班${count}，還沒放假${off ? `，${off}才開始放` : ''}。`;
+    return `今天對方在上班${count}，明天也要上班${off ? `，${off}才開始放假` : ''}。`;
   }
   return '';
 }

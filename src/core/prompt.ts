@@ -17,6 +17,8 @@ export interface PromptExtras {
 }
 
 const GAP_NOTE_MS = 6 * 3_600_000;
+/** This long after the owner's previous line, the hour has moved on whatever she said in between. */
+const LATER_MS = 2 * 3_600_000;
 const EXTRAS_MAX_CHARS = 380;
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -35,13 +37,18 @@ export function describeGap(ms: number): string {
   return hours < 24 ? `約 ${hours} 小時` : `約 ${Math.round(hours / 24)} 天`;
 }
 
-/** The window can span days, so words like 今天 or 明天 need the date they were said on. */
+const clockOf = (d: Date): string => `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+/** The window can span days, so words like 今天 or 明天 need the date they were said on, and a later hour needs its clock. */
 function dayNotes(turns: ChatTurn[], now: number): string[] {
   let shown = new Date(now).toDateString();
+  let spokeAt = NaN;
   return turns.map((turn, i) => {
     const at = new Date(turn.timestamp);
     if (turn.role !== 'user' || Number.isNaN(at.getTime())) return '';
-    const day = at.toDateString() === shown ? '' : `${at.getMonth() + 1}/${at.getDate()} ${periodOf(at.getHours())}`;
+    const later = at.getTime() - spokeAt >= LATER_MS ? clockOf(at) : '';
+    spokeAt = at.getTime();
+    const day = at.toDateString() === shown ? later : `${at.getMonth() + 1}/${at.getDate()} ${periodOf(at.getHours())}`;
     shown = at.toDateString();
     const gap = i > 0 ? describeGap(at.getTime() - Date.parse(turns[i - 1].timestamp)) : '';
     const note = [day, gap && `隔了${gap}`].filter(Boolean).join('，');
@@ -52,8 +59,9 @@ function dayNotes(turns: ChatTurn[], now: number): string[] {
 /** e.g. 現在是 12/26 週六晚上 20:05，距離上次說話約 3 天。 */
 export function describeNow(now: number, turns: ChatTurn[]): string {
   const d = new Date(now);
-  const clock = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const base = `現在是 ${d.getMonth() + 1}/${d.getDate()} 週${WEEKDAYS[d.getDay()]}${periodOf(d.getHours())} ${clock}`;
+  // Midnight is the one moment people count down to; she should not celebrate early.
+  const eve = d.getMonth() === 11 && d.getDate() === 31 ? `，今年還剩約 ${Math.max(1, Math.round(24 - d.getHours() - d.getMinutes() / 60))} 小時，還沒跨年` : '';
+  const base = `現在是 ${d.getMonth() + 1}/${d.getDate()} 週${WEEKDAYS[d.getDay()]}${periodOf(d.getHours())} ${clockOf(d)}${eve}`;
   const last = turns[turns.length - 1];
   const prev = last?.role === 'user' ? turns[turns.length - 2] : last;
   const gap = prev ? describeGap(now - Date.parse(prev.timestamp)) : '';

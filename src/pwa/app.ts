@@ -296,7 +296,7 @@ function createSession(initialNotebook: string): CompanionSession {
     }),
     lasting: {
       now: () => Date.now(),
-      known: () => facts.map(formatFact).join('\n'),
+      known: () => [describeToday(facts, Date.now()), ...facts.map(formatFact)].filter(Boolean).join('\n'),
       onLines: (lines) => {
         const learned = lines.flatMap((l) => parseFactLine(l, 'learned', Date.now()) ?? []).filter((f) => !isShiftFact(f));
         facts = dropFinishedPlans(mergeFacts(facts, learned), Date.now());
@@ -578,7 +578,7 @@ async function installUpdate(): Promise<void> {
 async function syncNativeProactive(): Promise<void> {
   if (!native.isNative) return;
   const p = proactive.getStatus();
-  const recent = history.slice(-12).map((t) => ({ role: t.role, content: t.content }));
+  const recent = history.slice(-12).map((t) => ({ role: t.role, content: t.content, at: Date.parse(t.timestamp) }));
   const ambientPatch = ambientProactive.getBackgroundSyncPatch();
   const birthday = findBirthday(facts);
   await native.syncBackgroundProactive({

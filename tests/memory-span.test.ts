@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCompanionEngineWithOptions } from '../src/core/chat.js';
-import { buildPrompt } from '../src/core/prompt.js';
+import { buildPrompt, describeNow } from '../src/core/prompt.js';
 import type { ChatTurn } from '../src/core/types.js';
 import { buildLifeContext } from '../src/life/context.js';
 import { describeSpecialDays, dropFinishedPlans, parseFactLine, selectFacts, tidyNotebook } from '../src/life/facts.js';
@@ -19,6 +19,16 @@ describe('remembering today', () => {
   it('marks the day, so "tomorrow" said days ago is not tomorrow', () => {
     const built = buildPrompt('你是 Aibo', '', [turn('晚安', at(3, 1, 21), 'assistant'), turn('明天放假', at(3, 1, 22)), turn('好累', at(3, 3, 9))], { now: at(3, 3, 9) });
     expect(built.messages.slice(1).map((m) => m.content)).toEqual(['晚安', '（3/1 深夜）明天放假', '（3/3 上午，隔了約 1 天）好累']);
+  });
+
+  it('shows the clock once hours have passed, even right after her own message', () => {
+    const talk = [turn('六點要練球', at(3, 1, 14)), turn('加油', at(3, 1, 14), 'assistant'), turn('開始了嗎', at(3, 1, 22), 'assistant'), turn('回來了', at(3, 1, 22) + 60_000), turn('好累', at(3, 1, 22) + 120_000)];
+    expect(buildPrompt('你是 Aibo', '', talk, { now: at(3, 1, 22) + 120_000 }).messages.slice(1).map((m) => m.content)).toEqual(['六點要練球', '加油', '開始了嗎', '（22:01）回來了', '好累']);
+  });
+
+  it('does not celebrate the new year early', () => {
+    expect(describeNow(at(12, 31, 22), [])).toBe('現在是 12/31 週四深夜 22:00，今年還剩約 2 小時，還沒跨年。');
+    expect(describeNow(new Date(2027, 0, 1, 9).getTime(), [])).not.toContain('跨年');
   });
 
   it('gives the background notes the dates too', async () => {

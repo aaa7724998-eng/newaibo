@@ -126,6 +126,7 @@ class AiboProactiveWorker(
             lifeContext = prefs.getString("lifeContext", "") ?: "",
             dayNote = AiboProactiveRules.dayNote(prefs.getString("dayNotesJson", "{}") ?: "{}", today.toString(), hour),
             dateLabel = "${today.monthValue}/${today.dayOfMonth} ",
+            clock = AiboProactiveRules.clockOf(nowMs),
             gapMs = nowMs - prefs.getLong("lastActivityAt", nowMs),
             birthdayToday = birthdayGreetingDue,
         )

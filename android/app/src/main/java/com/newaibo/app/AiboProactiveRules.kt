@@ -38,6 +38,7 @@ data class BgGateDecision(
 object AiboProactiveRules {
     const val SILENT_TOKEN = "[[SILENT]]"
     const val MAX_SYSTEM_PROMPT_CHARS = 1200
+    const val MAX_MESSAGE_CHARS = 120
     /** Shortest pause before she writes about something that is actually on her mind. */
     const val REASON_IDLE_MS = 45 * 60_000L
     /** After choosing silence she lets it rest instead of reconsidering every half hour. */
@@ -163,6 +164,18 @@ object AiboProactiveRules {
 
     fun isSilentToken(raw: String): Boolean = raw.trim().contains(SILENT_TOKEN)
 
+    fun clockOf(ms: Long): String = java.text.SimpleDateFormat("H:mm", java.util.Locale.ROOT).format(java.util.Date(ms))
+
+    fun dayAndClockOf(ms: Long): String = java.text.SimpleDateFormat("M/d H:mm", java.util.Locale.ROOT).format(java.util.Date(ms))
+
+    /** A long message ends after a whole sentence, never halfway through one. */
+    private fun wholeSentences(text: String): String {
+        if (text.length <= MAX_MESSAGE_CHARS) return text
+        val head = text.take(MAX_MESSAGE_CHARS)
+        val end = head.indexOfLast { it in "。！？!?～…）" }
+        return if (end > 20) head.take(end + 1) else head
+    }
+
     fun cleanProactiveText(raw: String): String {
         return raw
             .replace(osBlockRegex, "")
@@ -171,8 +184,9 @@ object AiboProactiveRules {
             .replace(Regex("\\s+"), " ")
             .trim()
             .trim('"', '「', '」', '“', '”')
+            .replace("妳", "你")
             .trim()
-            .take(80)
+            .let(::wholeSentences)
     }
 
     fun buildBackgroundMessages(
@@ -185,6 +199,7 @@ object AiboProactiveRules {
         lifeContext: String = "",
         dayNote: String = "",
         dateLabel: String = "",
+        clock: String = "",
         gapMs: Long = 0L,
         birthdayToday: Boolean = false,
     ): JSONArray {
@@ -209,7 +224,7 @@ object AiboProactiveRules {
             append(persona.trim().ifEmpty {
                 "你是 Aibo，住在使用者手機裡的台灣熟人伴侶，講話像平常傳訊息給熟朋友一樣自然隨性、簡短有溫度，有自己的小想法和喜好。"
             })
-            append("\n\n## 此刻\n現在大約是${dateLabel}${period}。")
+            append("\n\n## 此刻\n現在是${dateLabel}${period}${if (clock.isBlank()) "" else " $clock"}。")
             if (gap.isNotEmpty()) append("距離上次說話${gap}。")
             if (birthdayToday) append("今天是對方的生日，你一直放在心上。")
             if (dayNote.isNotBlank()) append("\n${dayNote.take(160)}")
@@ -241,7 +256,9 @@ object AiboProactiveRules {
                 val role = obj.optString("role", "")
                 val content = obj.optString("content", "").trim().take(240)
                 if ((role == "user" || role == "assistant") && content.isNotEmpty()) {
-                    messages.put(JSONObject().put("role", role).put("content", content))
+                    val at = obj.optLong("at", 0L)
+                    val said = if (role == "user" && at > 0L) "（${dayAndClockOf(at)}）$content" else content
+                    messages.put(JSONObject().put("role", role).put("content", said))
                 }
             }
         } catch (_: Exception) {
@@ -251,7 +268,7 @@ object AiboProactiveRules {
         messages.put(
             JSONObject()
                 .put("role", "user")
-                .put("content", "（此刻手機安靜了一陣子，你想到對方，決定傳一句自然短訊，或選擇保持安靜。）")
+                .put("content", "（${if (clock.isBlank()) "此刻" else "現在是$dateLabel$clock，"}手機安靜了一陣子，前面聊的事照這個時間來看。你想到對方，決定傳一句自然短訊，或選擇保持安靜。）")
         )
         return messages
     }

@@ -40,8 +40,8 @@ describe('shifts are counted, not guessed', () => {
 describe('today', () => {
   const four = readShift('這次上四天', at(3, 1))!.facts;
   it('is said outright: working, off, or unknown', () => {
-    expect(describeToday(four, at(3, 1))).toBe('今天對方在上班（第 1 天，共 4 天），還沒放假，3/5（週四）才開始放。');
-    expect(describeToday(four, at(3, 4, 23))).toContain('第 4 天');
+    expect(describeToday(four, at(3, 1))).toBe('今天對方在上班（第 1 天，共 4 天），明天也要上班，3/5（週四）才開始放假。');
+    expect(describeToday(four, at(3, 4, 23))).toBe('今天是對方這輪最後一個上班日（第 4 天，共 4 天），明天才開始放假。');
     expect(describeToday(four, at(3, 5))).toBe('今天對方放假。');
     expect(describeToday(four, at(3, 6))).toBe('');
     expect(describeToday(readShift('明天放假兩天', at(3, 1))!.facts, at(3, 3))).toBe('今天對方放假（第 2 天，共 2 天）。');
